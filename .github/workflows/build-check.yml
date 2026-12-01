@@ -40,5 +40,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: HyperIsland-modded-apk
-          path: android/app/build/outputs/apk/release/*.apk
-          if-no-files-found: warn
+          path: build/app/outputs/apk/release/*.apk
+          if-no-files-found: error
