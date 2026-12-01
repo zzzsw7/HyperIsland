@@ -153,7 +153,6 @@ public final class DirectTraceFile {
                             fileOutputStream.close();
                         }
                     } catch (IOException e) {
-                        append("sink-open " + e.getClass().getName());
                     } finally {
                     }
                 }

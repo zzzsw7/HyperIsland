@@ -31,7 +31,6 @@ public final class SynchronousExit {
         } catch (java.lang.ClassNotFoundException e) {
             return;
         } catch (java.lang.LinkageError | java.lang.RuntimeException e2) {
-            note("load failed " + e2.getClass().getName());
             return;
         }
         try {
@@ -196,7 +195,7 @@ public final class SynchronousExit {
                                                 }
                                             }
                                         }
-                                        note("prepare failed");
+                                        note("prepare failed " + e.getClass().getName());
                                     }
                                 } catch (java.lang.Throwable th) {
                                     throw th;
