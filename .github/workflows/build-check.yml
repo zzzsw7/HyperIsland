@@ -1,6 +1,7 @@
 name: Build Check
 
-# 仅用于验证源码可编译，不发布 Release
+# 以官方 release 配置构建（R8 混淆 + 资源压缩），产出未签名 APK。
+# 不配置签名密钥时会构建未签名包，供下载后用自有密钥签名。
 on:
   workflow_dispatch:
   push:
@@ -29,16 +30,29 @@ jobs:
         with:
           gradle-version: wrapper
 
-      - name: Build APK (debug signing fallback)
+      - name: Build release APK
         run: |
           bash android/gradlew -p android :app:assembleRelease \
             -PbuildTime="$(date -u '+%Y-%m-%d %H:%M')" \
             --stacktrace
 
+      - name: Locate APK
+        run: |
+          echo "--- 产物列表 ---"
+          find build/app/outputs -name "*.apk" -exec ls -la {} \;
+
       - name: Upload APK
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: HyperIsland-modded-apk
+          name: HyperIsland-release-unsigned
           path: build/app/outputs/apk/release/*.apk
           if-no-files-found: error
+
+      - name: Upload mapping (R8)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r8-mapping
+          path: build/app/outputs/mapping/release/*.txt
+          if-no-files-found: warn
