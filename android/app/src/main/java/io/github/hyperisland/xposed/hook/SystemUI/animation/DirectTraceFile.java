@@ -200,10 +200,24 @@ public final class DirectTraceFile {
                     }
                     try {
                         FileOutputStream fileOutputStream = new FileOutputStream(destination, true);
+                        Throwable th = null;
                         try {
                             fileOutputStream.write(bytes);
+                        } catch (Throwable th2) {
+                            th = th2;
+                            throw th2;
                         } finally {
-                            fileOutputStream.close();
+                            if (fileOutputStream != null) {
+                                if (th != null) {
+                                    try {
+                                        fileOutputStream.close();
+                                    } catch (Throwable th3) {
+                                        th.addSuppressed(th3);
+                                    }
+                                } else {
+                                    fileOutputStream.close();
+                                }
+                            }
                         }
                     } catch (java.io.IOException | RuntimeException ignored) {
                     }
