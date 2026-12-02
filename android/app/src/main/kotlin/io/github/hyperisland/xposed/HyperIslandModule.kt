@@ -1,5 +1,7 @@
 package io.github.hyperisland.xposed
 
+import io.github.hyperisland.xposed.hook.SystemUI.animation.DirectTraceFile
+import io.github.hyperisland.xposed.hook.SystemUI.animation.ExpandedLaunchAnimation
 import io.github.hyperisland.xposed.hook.SystemUI.DynamicIslandVisibilityHook
 import io.github.hyperisland.xposed.hook.SystemUI.BackGround.IslandBlurHook
 import io.github.hyperisland.xposed.hook.SystemUI.outline.IslandOutlineHook
@@ -80,12 +82,18 @@ class HyperIslandModule : XposedModule() {
 
     override fun onPackageLoaded(param: PackageLoadedParam) {
         initializeConfigManager()
+        DirectTraceFile.configReady()
+        DirectTraceFile.entry(this, param)
         log { "onPackageLoaded: pkg=${param.packageName}" }
         
         when (param.packageName) {
             "com.android.systemui" -> {
                 IslandPerformanceMonitor.init(this, param)
                 HookUtils.initializeLoaderDiagnostics(this, param.defaultClassLoader)
+                DirectTraceFile.beforeControls()
+                DirectTraceFile.beforeFix()
+                ExpandedLaunchAnimation.init(this, param.defaultClassLoader)
+                DirectTraceFile.afterFix()
                 if (ConfigManager.getBoolean("pref_face_unlock_island", false)) {
                     FaceUnlockStateHook.init(this, param)
                     KeyguardUnlockStateHook.init(this, param)

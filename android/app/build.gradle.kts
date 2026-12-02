@@ -89,10 +89,10 @@ android {
     buildTypes {
         release {
             val releaseSigning = signingConfigs.getByName("release")
-            signingConfig = if (releaseSigning.storeFile != null && releaseSigning.storeFile!!.exists()) {
-                releaseSigning
-            } else {
-                signingConfigs.getByName("debug")
+            // 仅在配置了真实 release 密钥时签名；
+            // 否则产出未签名 APK，交由 CI 或本地用其他密钥签名。
+            if (releaseSigning.storeFile != null && releaseSigning.storeFile!!.exists()) {
+                signingConfig = releaseSigning
             }
             isMinifyEnabled = true
             isShrinkResources = true
