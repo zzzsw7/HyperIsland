@@ -61,9 +61,11 @@ internal object UpdateService {
         .let { parts -> List(VERSION_PART_COUNT) { index -> parts.getOrElse(index) { 0 } } }
 }
 
+// 更新检查读的是本 fork 的 release：上游一发版，release-upstream.yml 就合并并在这里
+// 发同 tag 的构建，所以提示与下载都指向自己的仓库，不会被"更新"带回原版。
 private const val LATEST_RELEASE_API =
-    "https://api.github.com/repos/1812z/HyperIsland/releases/latest"
+    "https://api.github.com/repos/zzzsw7/HyperIsland/releases/latest"
 private const val MODULE_DOWNLOAD_URL =
-    "https://hyperisland.1812z.top/downloads.html#module-download"
+    "https://github.com/zzzsw7/HyperIsland/releases"
 private const val NETWORK_TIMEOUT_MILLIS = 10_000
 private const val VERSION_PART_COUNT = 3

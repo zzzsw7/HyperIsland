@@ -1,0 +1,142 @@
+name: Release on upstream release
+
+# 上游 1812z/HyperIsland 发版后，把那个 tag 合并进本 fork（我们的启动追踪 / 同步退出等
+# 改动都在 main 上），构建 release APK 并在这里发同名 release。
+# 更新检查（UpdateService）读的是本仓库的 releases/latest，所以提示和下载都指向自己。
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-upstream
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Find upstream release
+        id: upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # 上游发的是正式 release，/releases/latest 可用。
+          TAG=$(gh api repos/1812z/HyperIsland/releases/latest --jq .tag_name 2>/dev/null || true)
+          gh api repos/1812z/HyperIsland/releases/latest --jq '.body // ""' > upstream-notes.md 2>/dev/null || : > upstream-notes.md
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          # 是否已经为这个上游 tag 发过版：看 release 正文里的 `upstream: <tag>` 行。
+          SEEN=0
+          if [ -n "$TAG" ] && gh api "repos/$GITHUB_REPOSITORY/releases?per_page=50" \
+               --jq '.[].body // ""' | grep -qxF "upstream: $TAG"; then
+            SEEN=1
+          fi
+          if [ -z "$TAG" ] || [ "$SEEN" = "1" ]; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=0" >> "$GITHUB_OUTPUT"
+          fi
+          echo "upstream=$TAG"
+
+      - name: Merge upstream release
+        if: steps.upstream.outputs.skip == '0'
+        env:
+          TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          git config user.name "release-bot"
+          git config user.email "release-bot@users.noreply.github.com"
+          git remote add upstream https://github.com/1812z/HyperIsland.git || true
+          # 只合并上游发布出来的 tag，不跟 main。
+          # 不能 "git fetch --tags"：本仓库自己发布的同名 tag 会让 fetch 报 would clobber。
+          git fetch upstream "refs/tags/$TAG:refs/upstream-tags/$TAG" --force
+          if ! git merge --no-edit -m "Merge upstream $TAG [skip ci]" "refs/upstream-tags/$TAG"; then
+            echo "##[error]合并 $TAG 冲突，需要人工解冲突："
+            git diff --name-only --diff-filter=U
+            exit 1
+          fi
+          # 合并结果推回分支：否则 release 的 tag 指在旧提交上，下次也从旧代码合并。
+          if [ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/${GITHUB_REF_NAME}")" ]; then
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+
+      - name: Set up Java 21
+        if: steps.upstream.outputs.skip == '0'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        if: steps.upstream.outputs.skip == '0'
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: wrapper
+
+      - name: Decode keystore
+        if: steps.upstream.outputs.skip == '0'
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.HYPER_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/hyper.jks"
+            echo "KEYSTORE_PATH=$RUNNER_TEMP/hyper.jks" >> "$GITHUB_ENV"
+            echo "signed=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "signed=0" >> "$GITHUB_OUTPUT"
+            echo "::warning::没有配置 HYPER_KEYSTORE_B64，这次只能产出未签名 APK。"
+          fi
+
+      - name: Build release
+        if: steps.upstream.outputs.skip == '0'
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.HYPER_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.HYPER_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.HYPER_KEY_PASSWORD }}
+        run: |
+          bash android/gradlew -p android :app:assembleRelease \
+            -PbuildTime="$(date -u '+%Y-%m-%d %H:%M')" \
+            --stacktrace
+
+      - name: Prepare asset
+        if: steps.upstream.outputs.skip == '0'
+        env:
+          TAG: ${{ steps.upstream.outputs.tag }}
+        run: |
+          mkdir -p out
+          APK=$(ls build/app/outputs/apk/release/*.apk | head -n1)
+          echo "picked $APK"
+          cp "$APK" "out/HyperIsland-${TAG}.apk"
+          ls -l out
+
+      - name: Publish release
+        if: steps.upstream.outputs.skip == '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.upstream.outputs.tag }}
+          SIGNED: ${{ steps.keystore.outputs.signed }}
+        run: |
+          # 正文第一行记下上游 tag：下次运行靠这一行判断"这一版发过了没有"。
+          {
+            echo "upstream: $TAG"
+            echo
+            echo "Built by this fork from upstream $TAG."
+            if [ "$SIGNED" != "1" ]; then
+              echo
+              echo "> **未签名**：仓库没有配置签名密钥（HYPER_KEYSTORE_B64），装之前要自己签。"
+            fi
+            echo
+            cat upstream-notes.md
+          } > notes.md
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$TAG" \
+            --notes-file notes.md \
+            "out/HyperIsland-${TAG}.apk"

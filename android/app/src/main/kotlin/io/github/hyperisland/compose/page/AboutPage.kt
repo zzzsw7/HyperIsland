@@ -652,7 +652,7 @@ private fun Context.openPrivacyPolicy() {
     openUrl("$PRIVACY_POLICY_BASE_URL/$path")
 }
 
-private const val GITHUB_URL = "https://github.com/1812z/HyperIsland"
+private const val GITHUB_URL = "https://github.com/zzzsw7/HyperIsland"
 private const val DEVELOPER_GITHUB_URL = "https://github.com/1812z"
 private const val TELEGRAM_URL = "https://t.me/HyperIsland_Module"
 private const val PRIVACY_POLICY_BASE_URL = "https://hyperisland.1812z.top"

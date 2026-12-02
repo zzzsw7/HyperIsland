@@ -2,10 +2,8 @@ name: Build & Release
 
 # 触发条件
 on:
-  # 当推送 v* 格式的 tag 时触发（如 v1.6.0）
-  push:
-    tags:
-      - 'v*'
+  # 本 fork 里 tag 由 release-upstream.yml 创建，构建与发布也在那里做（它会把上游 tag
+  # 合并进来）；这里不再对 tag 触发，免得同一版构建两次、两个流程抢着发 release。
   # 手动触发：在 GitHub Actions 页面可以手动运行此工作流
   workflow_dispatch:
     inputs:
