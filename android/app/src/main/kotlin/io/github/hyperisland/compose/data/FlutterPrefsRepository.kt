@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import io.github.hyperisland.utils.IslandBehaviorConfig
 import io.github.hyperisland.utils.IslandMediaBackgroundConfig
+import io.github.hyperisland.utils.KEEP_ISLAND_MASTER_KEY
+import io.github.hyperisland.utils.PrivacyIslandOptions
 import io.github.hyperisland.utils.SoftGlassSceneBrightnessConfig
 import io.github.hyperisland.compose.data.channel.ChannelSettings
 import io.github.hyperisland.compose.data.channel.ChannelSettingsPatch
@@ -629,7 +631,7 @@ class FlutterPrefsRepository(context: Context) {
     internal fun keepIslandSettings(): KeepIslandSettings {
         val defaultProfile = keepIslandProfile(KeepIslandScene.Default, KeepIslandProfile())
         return KeepIslandSettings(
-            masterEnabled = getBoolean(KEY_KEEP_ISLAND_MASTER, true),
+            masterEnabled = getBoolean(KEEP_ISLAND_MASTER_KEY, true),
             autoHide = getBoolean(KEY_KEEP_ISLAND_AUTO_HIDE, true),
             hideLandscape = getBoolean(KEY_KEEP_ISLAND_HIDE_LANDSCAPE, false),
             defaultProfile = defaultProfile,
@@ -646,8 +648,15 @@ class FlutterPrefsRepository(context: Context) {
         )
     }
 
+    internal fun privacyIslandOptions(): PrivacyIslandOptions =
+        PrivacyIslandOptions.decode(getString(PrivacyIslandOptions.KEY))
+
+    internal fun setPrivacyIslandOptions(value: PrivacyIslandOptions) {
+        putString(PrivacyIslandOptions.KEY, value.encode())
+    }
+
     internal fun setKeepIslandSettings(previous: KeepIslandSettings, value: KeepIslandSettings) {
-        putBooleanIfChanged(KEY_KEEP_ISLAND_MASTER, previous.masterEnabled, value.masterEnabled)
+        putBooleanIfChanged(KEEP_ISLAND_MASTER_KEY, previous.masterEnabled, value.masterEnabled)
         putBooleanIfChanged(KEY_KEEP_ISLAND_AUTO_HIDE, previous.autoHide, value.autoHide)
         putBooleanIfChanged(KEY_KEEP_ISLAND_HIDE_LANDSCAPE, previous.hideLandscape, value.hideLandscape)
         putBooleanIfChanged(
@@ -937,7 +946,6 @@ class FlutterPrefsRepository(context: Context) {
         const val KEY_FOREGROUND_INDEX = "pref_scene_foreground_packages"
         const val KEY_FOREGROUND_EXCLUDED = "pref_scene_excluded_foreground_packages"
         const val KEY_KEEP_ISLAND = "pref_keep_island"
-        const val KEY_KEEP_ISLAND_MASTER = "pref_keep_island_master_enabled"
         const val KEY_KEEP_ISLAND_PREFIX = "pref_keep_island_"
         const val KEY_KEEP_ISLAND_CHARGING_FOLLOW_DEFAULT =
             "pref_keep_island_charging_follow_default"

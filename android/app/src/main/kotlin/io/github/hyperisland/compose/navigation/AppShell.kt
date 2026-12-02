@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.hyperisland.compose.component.imageVector
 import io.github.hyperisland.BuildConfig
 import io.github.hyperisland.R
 import io.github.hyperisland.compose.component.BarBackdropContent
@@ -84,6 +85,8 @@ import io.github.hyperisland.compose.page.settings.DebugToolsPage
 import io.github.hyperisland.compose.page.settings.FilterRulesPage
 import io.github.hyperisland.compose.page.settings.IslandOtherPage
 import io.github.hyperisland.compose.page.settings.KeepIslandPage
+import io.github.hyperisland.compose.page.settings.extensions.MoreIslandsPage
+import io.github.hyperisland.compose.page.settings.PrivacyIslandPage
 import io.github.hyperisland.compose.page.settings.MiscPage
 import io.github.hyperisland.compose.page.settings.PresetConfigPage
 import io.github.hyperisland.compose.page.settings.ReferencesPage
@@ -104,7 +107,7 @@ import io.github.hyperisland.compose.page.settings.extensions.ScreenshotHookPage
 import io.github.hyperisland.compose.page.settings.extensions.SecurityCenterHookPage
 import io.github.hyperisland.compose.page.settings.extensions.SystemSettingsHookPage
 import io.github.hyperisland.compose.page.settings.extensions.SystemUiHookPage
-import io.github.hyperisland.compose.page.settings.extensions.SystemUiExtensionDetail
+import io.github.hyperisland.compose.page.settings.extensions.ExtensionSettingsDetail
 import io.github.hyperisland.compose.page.settings.extensions.XmsfHookPage
 import io.github.hyperisland.compose.service.UpdateService
 import io.github.hyperisland.compose.service.AppNotice
@@ -135,10 +138,10 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.GridView
-import top.yukonga.miuix.kmp.icon.extended.Home
-import top.yukonga.miuix.kmp.icon.extended.Info
-import top.yukonga.miuix.kmp.icon.extended.Settings
+import top.yukonga.miuix.kmp.icon.symbol.GridView
+import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
+import top.yukonga.miuix.kmp.icon.symbol.Info
+import top.yukonga.miuix.kmp.icon.symbol.Settings
 
 private data class RootDestination(@StringRes val title: Int, val icon: ImageVector)
 
@@ -153,10 +156,10 @@ internal fun HyperIslandApp(
     val context = LocalContext.current
     val destinations = remember {
         listOf(
-            RootDestination(R.string.nav_home, MiuixIcons.Home),
-            RootDestination(R.string.nav_apps, MiuixIcons.GridView),
-            RootDestination(R.string.nav_settings, MiuixIcons.Settings),
-            RootDestination(R.string.about, MiuixIcons.Info),
+            RootDestination(R.string.nav_home, MiuixIcons.Symbol.HomeScreen.imageVector),
+            RootDestination(R.string.nav_apps, MiuixIcons.Symbol.GridView.imageVector),
+            RootDestination(R.string.nav_settings, MiuixIcons.Symbol.Settings.imageVector),
+            RootDestination(R.string.about, MiuixIcons.Symbol.Info.imageVector),
         )
     }
     val pagerState = rememberPagerState(pageCount = { destinations.size })
@@ -189,13 +192,15 @@ internal fun HyperIslandApp(
     var themeSubpage by remember { mutableStateOf(ThemeSubpage.Wallpaper) }
     var themeSubpageShown by remember { mutableStateOf(false) }
     var extensionDetail by remember { mutableStateOf<HookExtensionDetail?>(null) }
-    var extensionSubDetail by remember { mutableStateOf<SystemUiExtensionDetail?>(null) }
+    var extensionSubDetail by remember { mutableStateOf<ExtensionSettingsDetail?>(null) }
     // Keep the last route composed until AnimatedVisibility finishes its exit transition.
-    var renderedExtensionSubDetail by remember { mutableStateOf<SystemUiExtensionDetail?>(null) }
+    var renderedExtensionSubDetail by remember { mutableStateOf<ExtensionSettingsDetail?>(null) }
+    val moreIslandDetailShown = visibleDetail == SettingsDetail.MoreIslands && extensionSubDetail != null
     val nestedDetailShown = mediaShown || materialShown || sceneBrightnessShown || themeSubpageShown ||
+        moreIslandDetailShown ||
         visibleChannelEditor != null || (visibleChannelApp != null && batchChannelTarget != null) ||
         extensionDetail != null
-    val extensionSubDetailShown = extensionSubDetail != null
+    val extensionSubDetailShown = extensionSubDetail != null && !moreIslandDetailShown
     val detailNavigationState = rememberPredictiveNavigationLayerState()
     val nestedNavigationState = rememberPredictiveNavigationLayerState()
     val extensionNavigationState = rememberPredictiveNavigationLayerState()
@@ -203,6 +208,11 @@ internal fun HyperIslandApp(
     var bottomBarHeightPx by remember { mutableIntStateOf(0) }
     var bottomBarComposed by remember { mutableStateOf(true) }
     val density = LocalDensity.current
+
+    fun openExtensionSettings(detail: ExtensionSettingsDetail) {
+        renderedExtensionSubDetail = detail
+        extensionSubDetail = detail
+    }
 
     fun openSettingsDetail(detail: SettingsDetail) {
         batchChannelTarget = null
@@ -342,6 +352,7 @@ internal fun HyperIslandApp(
     }
 
     fun closeDetail() {
+        extensionSubDetail = null
         detailShown = false
         themeSubpageShown = false
         batchChannelTarget = null
@@ -669,6 +680,11 @@ internal fun HyperIslandApp(
                                 )
                                 SettingsDetail.FilterRules -> FilterRulesPage(prefs, ::closeDetail)
                                 SettingsDetail.KeepIsland -> KeepIslandPage(prefs, ::closeDetail)
+                                SettingsDetail.MoreIslands -> MoreIslandsPage(
+                                    prefs = prefs,
+                                    onOpenDetail = ::openExtensionSettings,
+                                    onBack = ::closeDetail,
+                                )
                                 SettingsDetail.HookExtension -> HookExtensionPage(
                                     prefs = prefs,
                                     onOpenDetail = {
@@ -709,10 +725,7 @@ internal fun HyperIslandApp(
                             when (extensionDetail) {
                                 HookExtensionDetail.SystemUi -> SystemUiHookPage(
                                     prefs = prefs,
-                                    onOpenDetail = {
-                                        renderedExtensionSubDetail = it
-                                        extensionSubDetail = it
-                                    },
+                                    onOpenDetail = ::openExtensionSettings,
                                     onBack = {
                                         extensionSubDetail = null
                                         extensionDetail = null
@@ -758,6 +771,12 @@ internal fun HyperIslandApp(
                                         channel = visibleChannelEditor!!,
                                         prefs = prefs,
                                         onBack = { visibleChannelEditor = null },
+                                    )
+                                } else if (visibleDetail == SettingsDetail.MoreIslands) {
+                                    ExtensionSubDetailPage(
+                                        detail = renderedExtensionSubDetail,
+                                        prefs = prefs,
+                                        onBack = { extensionSubDetail = null },
                                     )
                                 } else if (visibleDetail == SettingsDetail.Theme) {
                                     when (themeSubpage) {
@@ -854,17 +873,18 @@ internal fun HyperIslandApp(
 
 @Composable
 private fun ExtensionSubDetailPage(
-    detail: SystemUiExtensionDetail?,
+    detail: ExtensionSettingsDetail?,
     prefs: FlutterPrefsRepository,
     onBack: () -> Unit,
 ) {
     when (detail) {
-        SystemUiExtensionDetail.Bluetooth -> BluetoothIslandPage(prefs, onBack)
-        SystemUiExtensionDetail.HeartRate -> HeartRateIslandPage(prefs, onBack)
-        SystemUiExtensionDetail.Charge -> ChargeIslandPage(prefs, onBack)
-        SystemUiExtensionDetail.FaceUnlock -> FaceUnlockIslandPage(prefs, onBack)
-        SystemUiExtensionDetail.LockscreenNegativePage -> LockscreenNegativePage(prefs, onBack)
-        SystemUiExtensionDetail.MusicIslandSpectrum -> MusicIslandSpectrumPage(prefs, onBack)
+        ExtensionSettingsDetail.Bluetooth -> BluetoothIslandPage(prefs, onBack)
+        ExtensionSettingsDetail.HeartRate -> HeartRateIslandPage(prefs, onBack)
+        ExtensionSettingsDetail.Charge -> ChargeIslandPage(prefs, onBack)
+        ExtensionSettingsDetail.FaceUnlock -> FaceUnlockIslandPage(prefs, onBack)
+        ExtensionSettingsDetail.LockscreenNegativePage -> LockscreenNegativePage(prefs, onBack)
+        ExtensionSettingsDetail.MusicIslandSpectrum -> MusicIslandSpectrumPage(prefs, onBack)
+        ExtensionSettingsDetail.PrivacyIsland -> PrivacyIslandPage(prefs, onBack)
         null -> Unit
     }
 }

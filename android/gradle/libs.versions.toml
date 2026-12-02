@@ -1,7 +1,8 @@
 [versions]
 # 注意：foojay-resolver-convention 只能声明在 settings.gradle.kts 的 plugins 块
 # （该脚本编译时 catalog 尚未建立），其版本不在本文件中管理。
-agp = "9.5.1"
+agp = "9.5.3"
+junit = "4.13.2"
 kotlin = "2.4.21"
 
 # AndroidX / Jetpack
@@ -13,7 +14,7 @@ graphicsShapes = "1.1.0"
 composeFoundation = "1.12.2"
 
 # UI
-miuix = "0.9.5-rc02"
+miuix = "0.9.5-rc03"
 iconics = "5.6.0"
 communityMaterialTypeface = "7.0.96.1-kotlin"
 
@@ -30,9 +31,10 @@ androidx-graphics-shapes = { module = "androidx.graphics:graphics-shapes", versi
 
 jetbrains-compose-foundation = { module = "org.jetbrains.compose.foundation:foundation-android", version.ref = "composeFoundation" }
 
+junit = { module = "junit:junit", version.ref = "junit" }
 miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui-android", version.ref = "miuix" }
 miuix-preference = { module = "top.yukonga.miuix.kmp:miuix-preference-android", version.ref = "miuix" }
-miuix-icons = { module = "top.yukonga.miuix.kmp:miuix-icons-android", version.ref = "miuix" }
+miuix-icons-symbol = { module = "top.yukonga.miuix.kmp:miuix-icons-symbol-android", version.ref = "miuix" }
 miuix-blur = { module = "top.yukonga.miuix.kmp:miuix-blur-android", version.ref = "miuix" }
 miuix-glass = { module = "top.yukonga.miuix.kmp:miuix-glass-android", version.ref = "miuix" }
 
@@ -47,7 +49,7 @@ libxposed-api = { module = "io.github.libxposed:api", version.ref = "libxposed" 
 libxposed-service = { module = "io.github.libxposed:service", version.ref = "libxposed" }
 
 [bundles]
-miuix = ["miuix-ui", "miuix-preference", "miuix-icons", "miuix-blur", "miuix-glass"]
+miuix = ["miuix-ui", "miuix-preference", "miuix-icons-symbol", "miuix-blur", "miuix-glass"]
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

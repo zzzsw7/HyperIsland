@@ -2,6 +2,7 @@ package io.github.hyperisland.compose.data
 
 import androidx.annotation.StringRes
 import io.github.hyperisland.R
+import io.github.hyperisland.utils.PrivacyIslandOptions
 import io.github.hyperisland.compose.theme.PREF_CARD_GLASS_BLUR_RADIUS
 import io.github.hyperisland.compose.theme.PREF_GLASS_EFFECTS_ENABLED
 import io.github.hyperisland.compose.theme.PREF_NAVIGATION_BAR_GLASS_BLUR_RADIUS
@@ -39,6 +40,7 @@ internal data class ConfigSection(
     val children: List<ConfigSection> = emptyList(),
     /** 动态标题（如应用名）；非空时优先于 [titleRes]。 */
     val title: String? = null,
+    val excludedKeys: Set<String> = emptySet(),
 ) {
     val expandable: Boolean get() = children.isNotEmpty()
 
@@ -46,17 +48,14 @@ internal data class ConfigSection(
     val allExactKeys: List<String>
         get() = exactKeys + children.flatMap { it.allExactKeys }
 
-    /** 本节点及其后代覆盖的全部键前缀。 */
-    val allKeyPrefixes: List<String>
-        get() = keyPrefixes + children.flatMap { it.allKeyPrefixes }
-
     /** 本节点可被选择的叶子 id：无子节点时为自身，否则为所有后代叶子。 */
     val leafIds: List<String>
         get() = if (children.isEmpty()) listOf(id) else children.flatMap { it.leafIds }
 
     /** 判断某个配置键是否属于本节点（含子节点）。 */
     fun matches(key: String): Boolean =
-        key in allExactKeys || allKeyPrefixes.any(key::startsWith)
+        (key !in excludedKeys && (key in exactKeys || keyPrefixes.any(key::startsWith))) ||
+            children.any { it.matches(key) }
 
     fun find(id: String): ConfigSection? {
         if (this.id == id) return this
@@ -267,6 +266,7 @@ internal val ConfigSectionGroups: List<ConfigSection> = listOf(
         id = "keep_island",
         titleRes = R.string.always_on_island,
         keyPrefixes = listOf("pref_keep_island_"),
+        excludedKeys = setOf(PrivacyIslandOptions.ENABLED_KEY, PrivacyIslandOptions.KEY),
     ),
     ConfigSection(
         id = "other",
@@ -284,49 +284,12 @@ internal val ConfigSectionGroups: List<ConfigSection> = listOf(
     ),
     ConfigSection(
         id = "extensions",
-        titleRes = R.string.hook_extension,
+        titleRes = R.string.settings_extensions,
         children = listOf(
             ConfigSection(
-                id = "ext_system_ui",
-                titleRes = R.string.system_ui,
-                // 这里按功能拆成独立叶子，应用某个功能预设时不再重置其他扩展功能。
+                id = "ext_more_islands",
+                titleRes = R.string.more_islands,
                 children = listOf(
-                    ConfigSection(
-                        id = "ext_smooth_island",
-                        titleRes = R.string.smooth_island,
-                        exactKeys = listOf(
-                            "pref_smooth_island",
-                            "pref_smooth_island_smoothing",
-                        ),
-                    ),
-                    ConfigSection(
-                        id = "ext_focus_unlock",
-                        titleRes = R.string.ext_unlock_all_focus,
-                        exactKeys = listOf("pref_unlock_all_focus"),
-                    ),
-                    ConfigSection(
-                        id = "ext_face_unlock_icon",
-                        titleRes = R.string.ext_hide_face_icon,
-                        exactKeys = listOf("pref_hide_lockscreen_face_unlock_icon"),
-                    ),
-                    ConfigSection(
-                        id = "ext_small_icon",
-                        titleRes = R.string.ext_small_icon,
-                        exactKeys = listOf(
-                            "pref_small_island_icon_adjustment",
-                            "pref_small_island_icon_opacity",
-                        ),
-                    ),
-                    ConfigSection(
-                        id = "ext_wifi_tile",
-                        titleRes = R.string.ext_wifi_tile_disconnect,
-                        exactKeys = listOf("pref_wifi_tile_disconnect_only"),
-                    ),
-                    ConfigSection(
-                        id = "ext_ble_unlock_toast",
-                        titleRes = R.string.ext_disable_ble_unlock_toast,
-                        exactKeys = listOf("pref_disable_bluetooth_unlock_toast"),
-                    ),
                     ConfigSection(
                         id = "ext_bluetooth_island",
                         titleRes = R.string.bluetooth_island,
@@ -351,6 +314,59 @@ internal val ConfigSectionGroups: List<ConfigSection> = listOf(
                         id = "ext_music_island_spectrum",
                         titleRes = R.string.music_island,
                         keyPrefixes = listOf("pref_music_island_spectrum"),
+                    ),
+                    ConfigSection(
+                        id = "ext_privacy_island",
+                        titleRes = R.string.keep_island_privacy_hint,
+                        exactKeys = listOf(PrivacyIslandOptions.ENABLED_KEY, PrivacyIslandOptions.KEY),
+                    ),
+                ),
+            ),
+            ConfigSection(
+                id = "ext_system_ui",
+                titleRes = R.string.system_ui,
+                // 这里按功能拆成独立叶子，应用某个功能预设时不再重置其他扩展功能。
+                children = listOf(
+                    ConfigSection(
+                        id = "ext_smooth_island",
+                        titleRes = R.string.smooth_island,
+                        exactKeys = listOf(
+                            "pref_smooth_island",
+                            "pref_smooth_island_smoothing",
+                        ),
+                    ),
+                    ConfigSection(
+                        id = "ext_focus_unlock",
+                        titleRes = R.string.ext_unlock_all_focus,
+                        exactKeys = listOf("pref_unlock_all_focus"),
+                    ),
+                    ConfigSection(
+                        id = "ext_disable_status_bar_privacy_dot",
+                        titleRes = R.string.ext_disable_status_bar_privacy_dot,
+                        exactKeys = listOf("pref_disable_status_bar_privacy_dot"),
+                    ),
+                    ConfigSection(
+                        id = "ext_face_unlock_icon",
+                        titleRes = R.string.ext_hide_face_icon,
+                        exactKeys = listOf("pref_hide_lockscreen_face_unlock_icon"),
+                    ),
+                    ConfigSection(
+                        id = "ext_small_icon",
+                        titleRes = R.string.ext_small_icon,
+                        exactKeys = listOf(
+                            "pref_small_island_icon_adjustment",
+                            "pref_small_island_icon_opacity",
+                        ),
+                    ),
+                    ConfigSection(
+                        id = "ext_wifi_tile",
+                        titleRes = R.string.ext_wifi_tile_disconnect,
+                        exactKeys = listOf("pref_wifi_tile_disconnect_only"),
+                    ),
+                    ConfigSection(
+                        id = "ext_ble_unlock_toast",
+                        titleRes = R.string.ext_disable_ble_unlock_toast,
+                        exactKeys = listOf("pref_disable_bluetooth_unlock_toast"),
                     ),
                     ConfigSection(
                         id = "ext_lockscreen_negative_page",

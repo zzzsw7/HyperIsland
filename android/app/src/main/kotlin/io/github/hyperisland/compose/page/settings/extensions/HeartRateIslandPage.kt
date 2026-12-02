@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.hyperisland.compose.component.imageVector
 import io.github.hyperisland.R
 import io.github.hyperisland.compose.component.AppActionTextButton
 import io.github.hyperisland.compose.component.AppActionButton
@@ -42,7 +43,7 @@ import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.preference.RadioButtonLocation
 import top.yukonga.miuix.kmp.preference.RadioButtonPreference
 
@@ -144,7 +145,7 @@ internal fun HeartRateIslandPage(prefs: FlutterPrefsRepository, onBack: () -> Un
                         prefs.putBoolean(KEY_HEART_RATE_ISLAND, value)
                         if (!value) showDeviceDialog.value = false
                         notifyRuntime(enabledValue = value)
-                        if (value) show(restartRequired)
+                        show(restartRequired)
                     }
                 }
                 AnimatedVisibility(enabled.value) {
@@ -170,7 +171,7 @@ internal fun HeartRateIslandPage(prefs: FlutterPrefsRepository, onBack: () -> Un
                                 } else {
                                     deviceName.value.ifBlank { deviceAddress.value }
                                 },
-                                endIcon = MiuixIcons.ChevronForward,
+                                endIcon = MiuixIcons.Symbol.ChevronForward.imageVector,
                                 enabled = !isScanning.value,
                             ) { openDevices() }
                         }

@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import io.github.hyperisland.compose.component.imageVector
 import io.github.hyperisland.R
 import io.github.hyperisland.compose.component.AppActionTextButton
 import io.github.hyperisland.compose.component.AppCard
@@ -26,12 +27,12 @@ import io.github.hyperisland.compose.data.rememberBooleanPreference
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
+import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 
 @Composable
 internal fun SystemUiHookPage(
     prefs: FlutterPrefsRepository,
-    onOpenDetail: (SystemUiExtensionDetail) -> Unit,
+    onOpenDetail: (ExtensionSettingsDetail) -> Unit,
     onBack: () -> Unit,
 ) {
     val actions = rememberHookScopeActions()
@@ -53,11 +54,6 @@ internal fun SystemUiHookPage(
             LOCKSCREEN_PAGE_MODE_WIDGETS,
     )
     val unlockAll = rememberBooleanPreference(prefs, KEY_UNLOCK_ALL_FOCUS, false)
-    val bluetooth = rememberBooleanPreference(prefs, KEY_BLUETOOTH_ISLAND, false)
-    val heartRate = rememberBooleanPreference(prefs, KEY_HEART_RATE_ISLAND, false)
-    val charge = rememberBooleanPreference(prefs, KEY_CHARGE_ISLAND, false)
-    val musicIslandSpectrum = rememberBooleanPreference(prefs, KEY_MUSIC_ISLAND_SPECTRUM, false)
-    val faceUnlock = rememberBooleanPreference(prefs, KEY_FACE_UNLOCK_ISLAND, false)
     val hideFaceIcon = rememberBooleanPreference(prefs, KEY_HIDE_FACE_UNLOCK_ICON, false)
     val iconAdjustment = rememberBooleanPreference(prefs, KEY_SMALL_ICON_ADJUSTMENT, false)
     val iconOpacityState = remember(KEY_SMALL_ICON_OPACITY) {
@@ -65,6 +61,11 @@ internal fun SystemUiHookPage(
     }
     val wifiTileDisconnect = rememberBooleanPreference(prefs, KEY_WIFI_TILE_DISCONNECT, false)
     val disableBleUnlockToast = rememberBooleanPreference(prefs, KEY_DISABLE_BLE_UNLOCK_TOAST, false)
+    val disableStatusBarPrivacyDot = rememberBooleanPreference(
+        prefs,
+        KEY_DISABLE_STATUS_BAR_PRIVACY_DOT,
+        false,
+    )
 
     val applySmoothIsland: (Boolean) -> Unit = { value ->
         if (actions.request(value, listOf(PKG_SYSTEM_UI), scopeFailed)) {
@@ -119,8 +120,8 @@ internal fun SystemUiHookPage(
                     summary = stringResource(
                         if (lockscreenNegativePage.value) R.string.state_enabled else R.string.state_disabled,
                     ),
-                    endIcon = MiuixIcons.ChevronForward,
-                ) { onOpenDetail(SystemUiExtensionDetail.LockscreenNegativePage) }
+                    endIcon = MiuixIcons.Symbol.ChevronForward.imageVector,
+                ) { onOpenDetail(ExtensionSettingsDetail.LockscreenNegativePage) }
                 PreferenceSwitch(
                     title = stringResource(R.string.ext_unlock_all_focus),
                     summary = stringResource(R.string.ext_unlock_all_focus_summary),
@@ -204,51 +205,18 @@ internal fun SystemUiHookPage(
                         actions.show(restartRequired)
                     }
                 }
-            }
-        }
-        item {
-            SectionTitle(stringResource(R.string.ext_island_features))
-            AppCard(modifier = Modifier.fillMaxWidth()) {
-                SettingsAction(
-                    title = stringResource(R.string.bluetooth_island),
-                    summary = stringResource(
-                        R.string.ext_bluetooth_summary,
-                        if (bluetooth.value) enabledText else disabledText,
-                    ),
-                    endIcon = MiuixIcons.ChevronForward,
-                ) { onOpenDetail(SystemUiExtensionDetail.Bluetooth) }
-                SettingsAction(
-                    title = stringResource(R.string.heart_rate_island),
-                    summary = stringResource(
-                        R.string.ext_heart_rate_summary,
-                        if (heartRate.value) enabledText else disabledText,
-                    ),
-                    endIcon = MiuixIcons.ChevronForward,
-                ) { onOpenDetail(SystemUiExtensionDetail.HeartRate) }
-                SettingsAction(
-                    title = stringResource(R.string.charge_island),
-                    summary = stringResource(
-                        R.string.ext_charge_summary,
-                        if (charge.value) enabledText else disabledText,
-                    ),
-                    endIcon = MiuixIcons.ChevronForward,
-                ) { onOpenDetail(SystemUiExtensionDetail.Charge) }
-                SettingsAction(
-                    title = stringResource(R.string.face_unlock_island),
-                    summary = stringResource(
-                        R.string.ext_face_summary,
-                        if (faceUnlock.value) enabledText else disabledText,
-                    ),
-                    endIcon = MiuixIcons.ChevronForward,
-                ) { onOpenDetail(SystemUiExtensionDetail.FaceUnlock) }
-                SettingsAction(
-                    title = stringResource(R.string.music_island),
-                    summary = stringResource(
-                        R.string.ext_spectrum_summary,
-                        if (musicIslandSpectrum.value) enabledText else disabledText,
-                    ),
-                    endIcon = MiuixIcons.ChevronForward,
-                ) { onOpenDetail(SystemUiExtensionDetail.MusicIslandSpectrum) }
+                PreferenceSwitch(
+                    title = stringResource(R.string.ext_disable_status_bar_privacy_dot),
+                    summary = stringResource(R.string.ext_disable_status_bar_privacy_dot_summary),
+                    icon = null,
+                    checked = disableStatusBarPrivacyDot.value,
+                ) { value ->
+                    if (actions.request(value, listOf(PKG_SYSTEM_UI), scopeFailed)) {
+                        disableStatusBarPrivacyDot.value = value
+                        prefs.putBoolean(KEY_DISABLE_STATUS_BAR_PRIVACY_DOT, value)
+                        actions.show(restartRequired)
+                    }
+                }
             }
         }
     }
