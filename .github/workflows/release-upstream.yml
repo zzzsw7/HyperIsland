@@ -105,8 +105,23 @@ jobs:
             -PbuildTime="$(date -u '+%Y-%m-%d %H:%M')" \
             --stacktrace
 
+      # 没有密钥就只留一个未签名包作 artifact：未签名的 APK 装不上，
+      # 发到 release 只会让更新提示把用户引到一个装不了的包。
+      - name: Keep unsigned build as artifact
+        if: steps.upstream.outputs.skip == '0' && steps.keystore.outputs.signed != '1'
+        uses: actions/upload-artifact@v4
+        with:
+          name: HyperIsland-unsigned
+          path: build/app/outputs/apk/release/*.apk
+
+      - name: No keystore, stop before publishing
+        if: steps.upstream.outputs.skip == '0' && steps.keystore.outputs.signed != '1'
+        run: |
+          echo "##[error]构建成功但没有签名密钥：请配置 HYPER_KEYSTORE_B64 / HYPER_KEYSTORE_PASSWORD / HYPER_KEY_ALIAS / HYPER_KEY_PASSWORD 四个 secret，再重新运行。"
+          exit 1
+
       - name: Prepare asset
-        if: steps.upstream.outputs.skip == '0'
+        if: steps.upstream.outputs.skip == '0' && steps.keystore.outputs.signed == '1'
         env:
           TAG: ${{ steps.upstream.outputs.tag }}
         run: |
@@ -117,7 +132,7 @@ jobs:
           ls -l out
 
       - name: Publish release
-        if: steps.upstream.outputs.skip == '0'
+        if: steps.upstream.outputs.skip == '0' && steps.keystore.outputs.signed == '1'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.upstream.outputs.tag }}
@@ -128,10 +143,6 @@ jobs:
             echo "upstream: $TAG"
             echo
             echo "Built by this fork from upstream $TAG."
-            if [ "$SIGNED" != "1" ]; then
-              echo
-              echo "> **未签名**：仓库没有配置签名密钥（HYPER_KEYSTORE_B64），装之前要自己签。"
-            fi
             echo
             cat upstream-notes.md
           } > notes.md
