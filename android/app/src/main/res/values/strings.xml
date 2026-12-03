@@ -354,7 +354,7 @@
     <string name="hook_extension">Hook Extension</string>
     <string name="settings_extensions">Extensions</string>
     <string name="more_islands">More Islands</string>
-    <string name="privacy_island_keep_required">Enable the always-on island first</string>
+    <string name="privacy_island_keep_required">Always-on island is off: the island only pops up while privacy is in use</string>
     <string name="system_settings">System Settings</string>
     <string name="ext_island_features">Island features</string>
     <string name="ext_download_manager">Download Manager</string>

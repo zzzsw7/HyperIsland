@@ -140,6 +140,9 @@ object KeepIslandHook : BaseHook() {
     @Volatile
     private var privacyInstalled = false
     private var privacyEnabled = false
+
+    /** 这次隐私访问是为它临时叫出来的岛（用户关掉了「保持灵动岛」时）。 */
+    private var privacyTemporaryIsland = false
     private var privacyOptions = PrivacyIslandOptions()
     private var observedPrivacyAccess = PrivacyAccessSnapshot()
     private val privacySettingsRefresh = Runnable { refreshPrivacyOptions(refreshContent = true) }
@@ -295,8 +298,8 @@ object KeepIslandHook : BaseHook() {
 
     private fun refreshPrivacyOptions(refreshContent: Boolean) {
         val next = readPrivacyOptions()
-        val enabled = ConfigManager.getBoolean(PrivacyIslandOptions.ENABLED_KEY, false) &&
-                !next.needsKeepIsland(ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true))
+        // 不再要求「保持灵动岛」开着：总开关关着时，隐私访问会临时把岛叫出来。
+        val enabled = ConfigManager.getBoolean(PrivacyIslandOptions.ENABLED_KEY, false)
         if (next == privacyOptions && enabled == privacyEnabled) return
         privacyEnabled = enabled
         privacyOptions = next
@@ -311,15 +314,25 @@ object KeepIslandHook : BaseHook() {
         renderPrivacyTakeover(context, expanded = current?.expanded == true, refreshContent = refreshContent)
     }
 
-    /** 只有常驻岛真的在显示时才接管：被真实通知挤掉、横屏隐藏、息屏都直接跳过。 */
+    /**
+     * 常驻岛在显示时直接接管；用户把「保持灵动岛」关掉时，隐私访问也可以临时把岛叫出来
+     * （见 [showPrivacyTakeover]），否则这次访问就没有地方显示。被真实通知挤掉、横屏、息屏仍然跳过。
+     */
     private fun canTakeOverKeepIsland(context: Context): Boolean {
-        if (!posted || !shouldPostKeepNotification()) return false
         if (defaultDisplayState(context) == Display.STATE_OFF) return false
-        return shouldEnableIsland(context)
+        val canPostTemporarily = !posted &&
+                !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
+        if (!canPostTemporarily && (!posted || !shouldPostKeepNotification())) return false
+        return canPostTemporarily || shouldEnableIsland(context)
     }
 
     private fun showPrivacyTakeover(context: Context) {
+        // 常驻岛被关掉时，这一次访问临时把岛叫出来，访问过期后再撤掉（见 releasePrivacyTemporaryIsland）。
+        val temporary = !posted && !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
+        if (temporary) privacyTemporaryIsland = true
         renderPrivacyTakeover(context, expanded = true)
+        // 先把 takeover 状态写好再 post，岛出来第一帧就是隐私内容，不会先闪一下普通文本。
+        if (temporary) evaluateKeepIsland()
         if (privacyTakeover?.expanded == true) schedulePrivacyDotPhase()
     }
 
@@ -330,8 +343,9 @@ object KeepIslandHook : BaseHook() {
             val ctx = appContext ?: return@Runnable
             if (privacyAccess.categories.isEmpty()) {
                 privacyTakeover = null
-                updateKeepIslandContent(ctx, force = true)
                 syncPrivacyDot()
+                releasePrivacyTemporaryIsland(ctx)
+                updateKeepIslandContent(ctx, force = true)
             } else {
                 renderPrivacyTakeover(ctx, expanded = false)
             }
@@ -403,7 +417,25 @@ object KeepIslandHook : BaseHook() {
         val wasExpanded = privacyTakeover?.expanded == true
         privacyTakeover = null
         PrivacyDotOverlay.setColor(null)
+        appContext?.let { releasePrivacyTemporaryIsland(it) }
         if (restore && wasExpanded) appContext?.let { updateKeepIslandContent(it, force = true) }
+    }
+
+    /**
+     * 撤掉为这次隐私访问临时叫出来的岛。
+     *
+     * 直接走 dispatcher，不回到 [evaluateKeepIsland] / [cancelKeepIsland]：那两条路径在
+     * 「隐私还开着」时会把 takeover 再渲染一遍，绕成递归。
+     */
+    private fun releasePrivacyTemporaryIsland(context: Context) {
+        if (!privacyTemporaryIsland) return
+        privacyTemporaryIsland = false
+        runCatching { IslandDispatcher.cancel(context, KEEP_ISLAND_NOTIF_ID) }
+        posted = false
+        autoHideTrackingEnabled = false
+        lastContentUpdateSignature = null
+        cachedPanelFocusContent = null
+        cancelPeriodicDataUpdate()
     }
 
     private fun createPrivacyIcon(context: Context, categories: List<PrivacyAccess>): Icon {
@@ -817,16 +849,17 @@ object KeepIslandHook : BaseHook() {
     }
 
     private fun shouldPostKeepNotification(): Boolean =
-        ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true) &&
-                (profileBoolean(PREF_KEY, false) ||
-                        profileBoolean(PREF_KEY_SHOW_NOTIFICATION, false))
+        privacyTemporaryIsland ||
+                (ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true) &&
+                        (profileBoolean(PREF_KEY, false) ||
+                                profileBoolean(PREF_KEY_SHOW_NOTIFICATION, false)))
 
     private fun focusContentActive(): Boolean =
         profileBoolean(PREF_KEY_FOCUS_NOTIFICATION, false) ||
                 profileBoolean(PREF_KEY_SHOW_NOTIFICATION, false)
 
     private fun shouldEnableIsland(context: Context): Boolean {
-        if (!profileBoolean(PREF_KEY, false)) return false
+        if (!profileBoolean(PREF_KEY, false) && !privacyTemporaryIsland) return false
         val hideForRealNotification = ConfigManager.getBoolean(PREF_KEY_AUTO_HIDE, true) &&
                 (activeRealKeys.isNotEmpty() || restoreRunnable != null || closeHandoff != null)
         if (hideForRealNotification) return false
