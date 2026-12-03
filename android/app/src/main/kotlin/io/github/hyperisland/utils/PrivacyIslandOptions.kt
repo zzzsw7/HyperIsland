@@ -19,6 +19,7 @@ internal enum class PrivacyPermission(val storageValue: String, val labelRes: In
 internal enum class PrivacyDotScope(val storageValue: String, val labelRes: Int) {
     KEEP_ISLAND("keep", R.string.privacy_island_dot_scope_keep),
     ALL_ISLANDS("all", R.string.privacy_island_dot_scope_all),
+    OFF("off", R.string.privacy_island_dot_off),
 }
 
 internal data class PrivacyIslandOptions(
@@ -28,7 +29,10 @@ internal data class PrivacyIslandOptions(
     val permissions: Set<PrivacyPermission> = PrivacyPermission.entries.toSet(),
     val iconSide: PrivacyIslandSide = PrivacyIslandSide.LEFT,
     val dotScope: PrivacyDotScope = PrivacyDotScope.KEEP_ISLAND,
-    /** 访问结束后多久撤岛：0 = 立即，2000 = 2 秒。 */
+    /**
+     * 岛消失的时机：0 = 访问结束后消失（2 秒后收成圆点，圆点留到访问结束），
+     * 2000 = 弹出后两秒就整条消失。
+     */
     val dismissDelayMs: Int = 0,
 ) {
     fun movePermissionName(side: PrivacyIslandSide): PrivacyIslandOptions = copy(

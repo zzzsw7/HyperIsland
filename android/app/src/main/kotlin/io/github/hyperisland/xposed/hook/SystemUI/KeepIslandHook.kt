@@ -37,6 +37,7 @@ import android.widget.RemoteViews
 import io.github.hyperisland.R
 import io.github.hyperisland.utils.IslandBehaviorConfig
 import io.github.hyperisland.utils.KEEP_ISLAND_MASTER_KEY
+import io.github.hyperisland.utils.PrivacyDotScope
 import io.github.hyperisland.utils.PrivacyIslandOptions
 import io.github.hyperisland.utils.PrivacyIslandSide
 import io.github.hyperisland.xposed.ConfigManager
@@ -120,6 +121,9 @@ object KeepIslandHook : BaseHook() {
     private const val ISLAND_PACKAGE = "miui.systemui.dynamicisland."
 
     private const val DATA_UPDATE_INTERVAL_MS = 1000L
+
+    /** 隐私岛展开显示的时长，之后按「访问结束后消失 / 弹出后两秒消失」处理。 */
+    private const val PRIVACY_TAKEOVER_MS = 2000L
 
     private const val PRIVACY_ICON_DP = 18
     private const val PRIVACY_ICON_GAP_DP = 2
@@ -288,7 +292,8 @@ object KeepIslandHook : BaseHook() {
         val context = appContext ?: return
         val current = privacyTakeover
         if (selectedAccess.categories.isEmpty()) {
-            schedulePrivacyDismiss(context)
+            cancelPrivacyPhase()
+            cancelPrivacyTakeover(restore = true)
         } else if (started && canTakeOverKeepIsland(context)) {
             cancelPrivacyPhase()
             showPrivacyTakeover(context)
@@ -350,24 +355,34 @@ object KeepIslandHook : BaseHook() {
         // 这里直接发，不走 evaluateKeepIsland：那条路会牵动「真实通知自动隐藏」的跟踪状态，
         // 而这次只是一次性的隐私提示。
         if (temporary && !posted) postKeepIsland(context, restore = false)
-        // 不再 2 秒后收缩：访问期间一直保持展开，消失时机由「访问结束后」选项决定。
+        if (privacyTakeover?.expanded == true) schedulePrivacyDotPhase()
     }
 
-    /** 访问结束后的收尾：立即撤，或按选项再留 2 秒。 */
-    private fun schedulePrivacyDismiss(context: Context) {
+    /**
+     * 展开显示 [PRIVACY_TAKEOVER_MS] 之后的收尾：
+     * - 「访问结束后消失」：收成圆点，留到访问结束（圆点本身被关掉时直接撤）；
+     * - 「弹出后两秒消失」：整条撤掉，不管访问还在不在。
+     */
+    private fun schedulePrivacyDotPhase() {
         cancelPrivacyPhase()
-        val delay = privacyOptions.dismissDelayMs
-        plog("dismiss delay=$delay")
-        if (delay <= 0) {
-            cancelPrivacyTakeover(restore = true)
-            return
-        }
         val runnable = Runnable {
             privacyPhaseRunnable = null
-            if (privacyAccess.categories.isEmpty()) cancelPrivacyTakeover(restore = true)
+            val ctx = appContext ?: return@Runnable
+            if (privacyAccess.categories.isEmpty()) {
+                cancelPrivacyTakeover(restore = true)
+                return@Runnable
+            }
+            val hideAtOnce = privacyOptions.dismissDelayMs >= PRIVACY_TAKEOVER_MS ||
+                    privacyOptions.dotScope == PrivacyDotScope.OFF
+            plog("phase hideAtOnce=$hideAtOnce scope=${privacyOptions.dotScope}")
+            if (hideAtOnce) {
+                cancelPrivacyTakeover(restore = true)
+            } else {
+                renderPrivacyTakeover(ctx, expanded = false)
+            }
         }
         privacyPhaseRunnable = runnable
-        mainHandler.postDelayed(runnable, delay.toLong())
+        mainHandler.postDelayed(runnable, PRIVACY_TAKEOVER_MS)
     }
 
     private fun cancelPrivacyPhase() {
@@ -420,7 +435,8 @@ object KeepIslandHook : BaseHook() {
 
     private fun syncPrivacyDot() {
         val takeover = privacyTakeover
-        val showDot = takeover != null && !takeover.expanded && privacyEnabled
+        val showDot = takeover != null && !takeover.expanded && privacyEnabled &&
+                privacyOptions.dotScope != PrivacyDotScope.OFF
         if (!showDot) {
             PrivacyDotOverlay.setColor(null)
             return

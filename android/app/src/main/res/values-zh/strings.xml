@@ -362,8 +362,9 @@
     <string name="more_islands">更多岛</string>
     <string name="privacy_island_keep_required">未开启常驻岛：只在有隐私访问时临时弹出</string>
     <string name="privacy_island_dismiss_title">访问结束后</string>
-    <string name="privacy_island_dismiss_now">立即消失</string>
-    <string name="privacy_island_dismiss_after">2 秒后消失</string>
+    <string name="privacy_island_dismiss_now">访问结束后消失</string>
+    <string name="privacy_island_dismiss_after">弹出后两秒消失</string>
+    <string name="privacy_island_dot_off">关闭</string>
     <string name="system_settings">系统设置</string>
     <string name="ext_island_features">超级岛功能</string>
     <string name="ext_download_manager">下载管理程序</string>

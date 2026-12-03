@@ -49,6 +49,8 @@ internal object PrivacyDotOverlay {
     fun setScope(next: PrivacyDotScope) {
         if (scope == next) return
         scope = next
+        // 关掉圆点：把已经画出来的也撤掉，否则 updateDots 会按旧的 frame 再显示一遍。
+        if (next == PrivacyDotScope.OFF) setColor(null)
         updateDots()
     }
 
