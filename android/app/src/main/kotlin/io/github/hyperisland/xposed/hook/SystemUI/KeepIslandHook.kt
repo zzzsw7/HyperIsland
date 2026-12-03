@@ -397,6 +397,12 @@ object KeepIslandHook : BaseHook() {
      */
     private fun schedulePrivacyDotPhase() {
         cancelPrivacyPhase()
+        val mode = privacyOptions.dismissDelayMs
+        // 「访问结束后消失」：岛一直展开着，等访问真的结束（handlePrivacyAccessChanged 里撤）。
+        if (mode == 0) {
+            plog("phase: keep expanded until the access ends")
+            return
+        }
         val runnable = Runnable {
             privacyPhaseRunnable = null
             val ctx = appContext ?: return@Runnable
@@ -404,9 +410,10 @@ object KeepIslandHook : BaseHook() {
                 cancelPrivacyTakeover(restore = true)
                 return@Runnable
             }
-            val hideAtOnce = privacyOptions.dismissDelayMs >= PRIVACY_TAKEOVER_MS ||
+            // 弹出后两秒消失；或者原版要收成圆点、但圆点被关掉了 —— 都没有可留的东西。
+            val hideAtOnce = mode >= PRIVACY_TAKEOVER_MS ||
                     privacyOptions.dotScope == PrivacyDotScope.OFF
-            plog("phase hideAtOnce=$hideAtOnce scope=${privacyOptions.dotScope}")
+            plog("phase hideAtOnce=$hideAtOnce mode=$mode scope=${privacyOptions.dotScope}")
             if (hideAtOnce) {
                 cancelPrivacyTakeover(restore = true)
             } else {
