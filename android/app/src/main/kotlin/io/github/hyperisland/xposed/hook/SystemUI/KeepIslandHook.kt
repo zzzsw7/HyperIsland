@@ -29,7 +29,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.util.Log
 import android.view.Display
 import android.view.Surface
 import android.view.View
@@ -64,8 +63,6 @@ object KeepIslandHook : BaseHook() {
 
     private const val TAG = "HyperIsland[KeepIsland]"
 
-    /** 临时排查用：隐私岛的判定链只打 logcat，LSPosed 的模块日志默认不落盘。 */
-    private fun plog(message: String) = Log.i("HyperIslandPriv", message)
     private const val PREF_KEY = "pref_keep_island"
 
     private const val PREF_KEY_PREFIX = "pref_keep_island_"
@@ -273,11 +270,9 @@ object KeepIslandHook : BaseHook() {
     private fun startPrivacyWatcher(context: Context) {
         if (privacyWatcherStarted) return
         privacyWatcherStarted = true
-        plog("watcher starting")
         refreshPrivacyOptions(refreshContent = false)
         runCatching {
             PrivacyAccessMonitor(mainHandler, ::handlePrivacyAccessChanged).start(context) { kind, error ->
-                plog("watcher $kind unavailable: ${error.message}")
                 cachedModule?.let { logError(it, "privacy $kind watcher unavailable: ${error.message}") }
             }
         }.onFailure { error ->
@@ -290,7 +285,6 @@ object KeepIslandHook : BaseHook() {
         val selectedAccess = snapshot.forPermissions(privacyOptions.permissions)
         if (privacyAccess == selectedAccess) return
         privacyAccess = selectedAccess
-        plog("access cats=${selectedAccess.categories} pkg=${selectedAccess.packageName} started=$started enabled=$privacyEnabled posted=$posted")
         if (!privacyEnabled) {
             cancelPrivacyTakeover(restore = true)
             return
@@ -348,29 +342,24 @@ object KeepIslandHook : BaseHook() {
         // 全局开关关掉时完全按原版：没有常驻岛就不接管。
         if (!privacyEnhanced) {
             val ok = posted && shouldPostKeepNotification() && shouldEnableIsland(context)
-            plog("canTakeOver=$ok (original) posted=$posted")
             return ok
         }
         // 用户关掉了「保持灵动岛」：隐私访问自己负责把岛叫出来（或复用还没撤掉的那条），
         // 这时 posted / shouldPostKeepNotification 都不能作为门槛——它们本来就是 false。
         val masterOff = !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
         if (masterOff) {
-            plog("canTakeOver=true (master off) posted=$posted")
             return true
         }
         if (!posted || !shouldPostKeepNotification()) {
-            plog("canTakeOver=false posted=$posted")
             return false
         }
         val ok = shouldEnableIsland(context)
-        plog("canTakeOver=$ok posted=$posted")
         return ok
     }
 
     private fun showPrivacyTakeover(context: Context) {
         // 常驻岛被关掉时，这一次访问临时把岛叫出来，访问过期后再撤掉（见 releasePrivacyTemporaryIsland）。
         val temporary = privacyEnhanced && !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
-        plog("showTakeover temporary=$temporary posted=$posted")
         if (temporary) privacyTemporaryIsland = true
         renderPrivacyTakeover(context, expanded = true)
         // 先把 takeover 状态写好再发，岛出来第一帧就是隐私内容。
@@ -400,7 +389,6 @@ object KeepIslandHook : BaseHook() {
         val mode = privacyOptions.dismissDelayMs
         // 「访问结束后消失」：岛一直展开着，等访问真的结束（handlePrivacyAccessChanged 里撤）。
         if (mode == 0) {
-            plog("phase: keep expanded until the access ends")
             return
         }
         val runnable = Runnable {
@@ -413,7 +401,6 @@ object KeepIslandHook : BaseHook() {
             // 弹出后两秒消失；或者原版要收成圆点、但圆点被关掉了 —— 都没有可留的东西。
             val hideAtOnce = mode >= PRIVACY_TAKEOVER_MS ||
                     privacyOptions.dotScope == PrivacyDotScope.OFF
-            plog("phase hideAtOnce=$hideAtOnce mode=$mode scope=${privacyOptions.dotScope}")
             if (hideAtOnce) {
                 cancelPrivacyTakeover(restore = true)
             } else {
@@ -563,7 +550,6 @@ object KeepIslandHook : BaseHook() {
     override fun onInit(module: XposedModule, param: PackageLoadedParam) {
         cachedModule = module
         privacyInstalled = ConfigManager.getBoolean(PrivacyIslandOptions.ENABLED_KEY, false)
-        plog("onInit pkg=${param.packageName} installed=$privacyInstalled")
         if (privacyInstalled) PrivacyDotAnchorHook.init(module, param)
         log(module) { "onInit pkg=${param.packageName}" }
         registerIslandVisibilityListener()
@@ -1043,11 +1029,9 @@ object KeepIslandHook : BaseHook() {
             )
             lastContentUpdateAt = System.currentTimeMillis()
             keepIslandContentCustomized = texts.first != " " || texts.second.isNotEmpty()
-            plog("island posted restore=$restore")
             cachedModule?.let { log(it) { "keep island ${if (restore) "restored" else "posted"}" } }
             if (hasConfiguredKeepIslandContent()) schedulePeriodicDataUpdate()
         } catch (e: Exception) {
-            plog("island post failed: ${e.message}")
             cachedModule?.let { logError(it, "keep island post failed: ${e.message}") }
         }
     }
