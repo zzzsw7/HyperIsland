@@ -24,7 +24,8 @@ internal enum class PrivacyAccess(
         "camera"),
     MICROPHONE(PrivacyPermission.MICROPHONE, "#FFFF9F0A", "ic_privacy_icon_mic", "ic_btn_speak_now",
         "record_audio", "record_audio_hotword", "record_audio_sandboxed"),
-    LOCATION(PrivacyPermission.LOCATION, "#FF32D74B", "ic_privacy_icon_location", "ic_menu_mylocation",
+    // 定位用系统隐私小点那颗蓝，和状态栏右侧的原生圆点对上。
+    LOCATION(PrivacyPermission.LOCATION, "#FF3482FF", "ic_privacy_icon_location", "ic_menu_mylocation",
         "fine_location", "coarse_location", "monitor_location", "monitor_location_high_power"),
 }
 
