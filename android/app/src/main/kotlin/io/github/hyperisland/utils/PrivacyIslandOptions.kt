@@ -30,10 +30,10 @@ internal data class PrivacyIslandOptions(
     val iconSide: PrivacyIslandSide = PrivacyIslandSide.LEFT,
     val dotScope: PrivacyDotScope = PrivacyDotScope.KEEP_ISLAND,
     /**
-     * 岛消失的时机：0 = 访问结束后消失（2 秒后收成圆点，圆点留到访问结束），
-     * 2000 = 弹出后两秒就整条消失。
+     * 显示时长：-1 = 默认（原版：2 秒后收成圆点，访问结束后再留 5 秒），
+     * 0 = 访问结束后消失，2000 = 弹出后两秒就整条消失。
      */
-    val dismissDelayMs: Int = 0,
+    val dismissDelayMs: Int = -1,
 ) {
     fun movePermissionName(side: PrivacyIslandSide): PrivacyIslandOptions = copy(
         permissionNameSide = side,
@@ -75,9 +75,11 @@ internal data class PrivacyIslandOptions(
     ).joinToString("|")
 
     companion object {
-        val DISMISS_DELAYS = listOf(0, 2000)
+        val DISMISS_DELAYS = listOf(-1, 0, 2000)
 
         const val ENABLED_KEY = "pref_keep_island_privacy_hint"
+        /** 全局开关：开着走本 fork 的「不依赖常驻岛」逻辑，关着回到原版。 */
+        const val ENHANCED_KEY = "pref_keep_island_privacy_enhanced"
         const val KEY = "pref_keep_island_privacy_options"
 
         fun decode(raw: String): PrivacyIslandOptions {
@@ -98,7 +100,7 @@ internal data class PrivacyIslandOptions(
                 iconSide = side(4, PrivacyIslandSide.LEFT),
                 dotScope = PrivacyDotScope.entries.firstOrNull { it.storageValue == values.getOrNull(5) }
                     ?: PrivacyDotScope.KEEP_ISLAND,
-                dismissDelayMs = values.getOrNull(6)?.toIntOrNull()?.takeIf { it in DISMISS_DELAYS } ?: 0,
+                dismissDelayMs = values.getOrNull(6)?.toIntOrNull()?.takeIf { it in DISMISS_DELAYS } ?: -1,
             )
         }
     }

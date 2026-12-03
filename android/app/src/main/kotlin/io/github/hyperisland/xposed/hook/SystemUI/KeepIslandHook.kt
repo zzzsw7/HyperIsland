@@ -122,8 +122,11 @@ object KeepIslandHook : BaseHook() {
 
     private const val DATA_UPDATE_INTERVAL_MS = 1000L
 
-    /** 隐私岛展开显示的时长，之后按「访问结束后消失 / 弹出后两秒消失」处理。 */
+    /** 隐私岛展开显示的时长，之后按「显示时长」的选项处理。 */
     private const val PRIVACY_TAKEOVER_MS = 2000L
+
+    /** 原版行为：访问结束后岛再留 5 秒（AppOps noted 的保持期）。 */
+    private const val ORIGINAL_HOLD_MS = 5_000L
 
     private const val PRIVACY_ICON_DP = 18
     private const val PRIVACY_ICON_GAP_DP = 2
@@ -145,6 +148,9 @@ object KeepIslandHook : BaseHook() {
     @Volatile
     private var privacyInstalled = false
     private var privacyEnabled = false
+
+    /** 「全局开关」：true = 本 fork 的逻辑（不依赖常驻岛），false = 上游原版。 */
+    private var privacyEnhanced = true
 
     /** 这次隐私访问是为它临时叫出来的岛（用户关掉了「保持灵动岛」时）。 */
     private var privacyTemporaryIsland = false
@@ -293,7 +299,13 @@ object KeepIslandHook : BaseHook() {
         val current = privacyTakeover
         if (selectedAccess.categories.isEmpty()) {
             cancelPrivacyPhase()
-            cancelPrivacyTakeover(restore = true)
+            // 原版（全局开关关着，或显示时长选了「默认」）：结束后再留 5 秒。
+            val original = !privacyEnhanced || privacyOptions.dismissDelayMs < 0
+            if (original) {
+                scheduleOriginalDismiss()
+            } else {
+                cancelPrivacyTakeover(restore = true)
+            }
         } else if (started && canTakeOverKeepIsland(context)) {
             cancelPrivacyPhase()
             showPrivacyTakeover(context)
@@ -307,8 +319,12 @@ object KeepIslandHook : BaseHook() {
 
     private fun refreshPrivacyOptions(refreshContent: Boolean) {
         val next = readPrivacyOptions()
-        // 不再要求「保持灵动岛」开着：总开关关着时，隐私访问会临时把岛叫出来。
-        val enabled = ConfigManager.getBoolean(PrivacyIslandOptions.ENABLED_KEY, false)
+        privacyEnhanced = ConfigManager.getBoolean(PrivacyIslandOptions.ENHANCED_KEY, true)
+        // 原版要求「保持灵动岛」开着；开了全局开关就不再需要它（隐私访问临时把岛叫出来）。
+        val enabled = ConfigManager.getBoolean(PrivacyIslandOptions.ENABLED_KEY, false) &&
+                (privacyEnhanced || !next.needsKeepIsland(
+                    ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true),
+                ))
         if (next == privacyOptions && enabled == privacyEnabled) return
         privacyEnabled = enabled
         privacyOptions = next
@@ -329,6 +345,12 @@ object KeepIslandHook : BaseHook() {
      */
     private fun canTakeOverKeepIsland(context: Context): Boolean {
         if (defaultDisplayState(context) == Display.STATE_OFF) return false
+        // 全局开关关掉时完全按原版：没有常驻岛就不接管。
+        if (!privacyEnhanced) {
+            val ok = posted && shouldPostKeepNotification() && shouldEnableIsland(context)
+            plog("canTakeOver=$ok (original) posted=$posted")
+            return ok
+        }
         // 用户关掉了「保持灵动岛」：隐私访问自己负责把岛叫出来（或复用还没撤掉的那条），
         // 这时 posted / shouldPostKeepNotification 都不能作为门槛——它们本来就是 false。
         val masterOff = !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
@@ -347,7 +369,7 @@ object KeepIslandHook : BaseHook() {
 
     private fun showPrivacyTakeover(context: Context) {
         // 常驻岛被关掉时，这一次访问临时把岛叫出来，访问过期后再撤掉（见 releasePrivacyTemporaryIsland）。
-        val temporary = !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
+        val temporary = privacyEnhanced && !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
         plog("showTakeover temporary=$temporary posted=$posted")
         if (temporary) privacyTemporaryIsland = true
         renderPrivacyTakeover(context, expanded = true)
@@ -356,6 +378,16 @@ object KeepIslandHook : BaseHook() {
         // 而这次只是一次性的隐私提示。
         if (temporary && !posted) postKeepIsland(context, restore = false)
         if (privacyTakeover?.expanded == true) schedulePrivacyDotPhase()
+    }
+
+    /** 原版：访问结束后再留 [ORIGINAL_HOLD_MS]，期间有新访问会被新的一轮取消。 */
+    private fun scheduleOriginalDismiss() {
+        val runnable = Runnable {
+            privacyPhaseRunnable = null
+            cancelPrivacyTakeover(restore = true)
+        }
+        privacyPhaseRunnable = runnable
+        mainHandler.postDelayed(runnable, ORIGINAL_HOLD_MS)
     }
 
     /**

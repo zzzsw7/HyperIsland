@@ -53,6 +53,7 @@ internal fun PrivacyIslandPage(
     val restartRequired = stringResource(R.string.restart_scope_app)
     val enabled = rememberBooleanPreference(prefs, PrivacyIslandOptions.ENABLED_KEY, false)
     val keepIslandEnabled = rememberBooleanPreference(prefs, KEEP_ISLAND_MASTER_KEY, true)
+    val enhanced = rememberBooleanPreference(prefs, PrivacyIslandOptions.ENHANCED_KEY, true)
     var options by remember(prefs) { mutableStateOf(prefs.privacyIslandOptions()) }
     var permissionDraft by remember { mutableStateOf<Set<PrivacyPermission>?>(null) }
 
@@ -86,6 +87,20 @@ internal fun PrivacyIslandPage(
             }
         }
         if (!enabled.value) return@HookExtensionScaffold
+        item {
+            AppCard(modifier = Modifier.fillMaxWidth()) {
+                PreferenceSwitch(
+                    title = stringResource(R.string.privacy_island_enhanced_title),
+                    summary = stringResource(R.string.privacy_island_enhanced_summary),
+                    icon = null,
+                    checked = enhanced.value,
+                ) { value ->
+                    enhanced.value = value
+                    prefs.putBoolean(PrivacyIslandOptions.ENHANCED_KEY, value)
+                    KeepIslandService.refresh(context)
+                }
+            }
+        }
         item {
             SectionTitle(stringResource(R.string.privacy_island_customization))
             AppCard(modifier = Modifier.fillMaxWidth()) {
@@ -124,8 +139,11 @@ internal fun PrivacyIslandPage(
                     icon = null,
                     items = PrivacyIslandOptions.DISMISS_DELAYS.map {
                         stringResource(
-                            if (it == 0) R.string.privacy_island_dismiss_now
-                            else R.string.privacy_island_dismiss_after,
+                            when (it) {
+                                -1 -> R.string.privacy_island_dismiss_default
+                                0 -> R.string.privacy_island_dismiss_now
+                                else -> R.string.privacy_island_dismiss_after
+                            },
                         )
                     },
                     selectedIndex = PrivacyIslandOptions.DISMISS_DELAYS

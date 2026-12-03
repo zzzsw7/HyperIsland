@@ -361,7 +361,10 @@
     <string name="settings_extensions">拓展</string>
     <string name="more_islands">更多岛</string>
     <string name="privacy_island_keep_required">未开启常驻岛：只在有隐私访问时临时弹出</string>
-    <string name="privacy_island_dismiss_title">访问结束后</string>
+    <string name="privacy_island_enhanced_title">全局隐私岛开关</string>
+    <string name="privacy_island_enhanced_summary">开启：不依赖常驻岛，有隐私访问就弹出；关闭：使用原版逻辑</string>
+    <string name="privacy_island_dismiss_title">显示时长</string>
+    <string name="privacy_island_dismiss_default">默认（原版）</string>
     <string name="privacy_island_dismiss_now">访问结束后消失</string>
     <string name="privacy_island_dismiss_after">弹出后两秒消失</string>
     <string name="privacy_island_dot_off">关闭</string>
