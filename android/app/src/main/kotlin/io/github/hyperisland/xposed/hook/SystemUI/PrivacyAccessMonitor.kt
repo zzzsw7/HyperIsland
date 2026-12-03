@@ -22,7 +22,8 @@ internal enum class PrivacyAccess(
 ) {
     CAMERA(PrivacyPermission.CAMERA, "#FFFF453A", "ic_privacy_icon_camera", "ic_menu_camera",
         "camera"),
-    MICROPHONE(PrivacyPermission.MICROPHONE, "#FFFF9F0A", "ic_privacy_icon_mic", "ic_btn_speak_now",
+    // 麦克风用原来定位那支绿，三类权限各有一种颜色：相机红、麦克风绿、定位蓝。
+    MICROPHONE(PrivacyPermission.MICROPHONE, "#FF32D74B", "ic_privacy_icon_mic", "ic_btn_speak_now",
         "record_audio", "record_audio_hotword", "record_audio_sandboxed"),
     // 定位用系统隐私小点那颗蓝，和状态栏右侧的原生圆点对上。
     LOCATION(PrivacyPermission.LOCATION, "#FF3482FF", "ic_privacy_icon_location", "ic_menu_mylocation",
