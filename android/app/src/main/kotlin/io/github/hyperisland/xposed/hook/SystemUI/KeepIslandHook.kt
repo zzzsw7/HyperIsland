@@ -29,6 +29,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
 import android.view.Display
 import android.view.Surface
 import android.view.View
@@ -61,6 +62,9 @@ import org.json.JSONArray
 object KeepIslandHook : BaseHook() {
 
     private const val TAG = "HyperIsland[KeepIsland]"
+
+    /** 临时排查用：隐私岛的判定链只打 logcat，LSPosed 的模块日志默认不落盘。 */
+    private fun plog(message: String) = Log.i("HyperIslandPriv", message)
     private const val PREF_KEY = "pref_keep_island"
 
     private const val PREF_KEY_PREFIX = "pref_keep_island_"
@@ -262,9 +266,11 @@ object KeepIslandHook : BaseHook() {
     private fun startPrivacyWatcher(context: Context) {
         if (privacyWatcherStarted) return
         privacyWatcherStarted = true
+        plog("watcher starting")
         refreshPrivacyOptions(refreshContent = false)
         runCatching {
             PrivacyAccessMonitor(mainHandler, ::handlePrivacyAccessChanged).start(context) { kind, error ->
+                plog("watcher $kind unavailable: ${error.message}")
                 cachedModule?.let { logError(it, "privacy $kind watcher unavailable: ${error.message}") }
             }
         }.onFailure { error ->
@@ -277,6 +283,7 @@ object KeepIslandHook : BaseHook() {
         val selectedAccess = snapshot.forPermissions(privacyOptions.permissions)
         if (privacyAccess == selectedAccess) return
         privacyAccess = selectedAccess
+        plog("access cats=${selectedAccess.categories} pkg=${selectedAccess.packageName} started=$started enabled=$privacyEnabled posted=$posted")
         if (!privacyEnabled) {
             cancelPrivacyTakeover(restore = true)
             return
@@ -322,17 +329,25 @@ object KeepIslandHook : BaseHook() {
         if (defaultDisplayState(context) == Display.STATE_OFF) return false
         val canPostTemporarily = !posted &&
                 !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
-        if (!canPostTemporarily && (!posted || !shouldPostKeepNotification())) return false
-        return canPostTemporarily || shouldEnableIsland(context)
+        if (!canPostTemporarily && (!posted || !shouldPostKeepNotification())) {
+            plog("canTakeOver=false posted=$posted temporary=$canPostTemporarily")
+            return false
+        }
+        val ok = canPostTemporarily || shouldEnableIsland(context)
+        plog("canTakeOver=$ok posted=$posted temporary=$canPostTemporarily")
+        return ok
     }
 
     private fun showPrivacyTakeover(context: Context) {
         // 常驻岛被关掉时，这一次访问临时把岛叫出来，访问过期后再撤掉（见 releasePrivacyTemporaryIsland）。
         val temporary = !posted && !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
+        plog("showTakeover temporary=$temporary posted=$posted")
         if (temporary) privacyTemporaryIsland = true
         renderPrivacyTakeover(context, expanded = true)
-        // 先把 takeover 状态写好再 post，岛出来第一帧就是隐私内容，不会先闪一下普通文本。
-        if (temporary) evaluateKeepIsland()
+        // 先把 takeover 状态写好再发，岛出来第一帧就是隐私内容。
+        // 这里直接发，不走 evaluateKeepIsland：那条路会牵动「真实通知自动隐藏」的跟踪状态，
+        // 而这次只是一次性的隐私提示。
+        if (temporary && !posted) postKeepIsland(context, restore = false)
         if (privacyTakeover?.expanded == true) schedulePrivacyDotPhase()
     }
 
@@ -492,6 +507,7 @@ object KeepIslandHook : BaseHook() {
     override fun onInit(module: XposedModule, param: PackageLoadedParam) {
         cachedModule = module
         privacyInstalled = ConfigManager.getBoolean(PrivacyIslandOptions.ENABLED_KEY, false)
+        plog("onInit pkg=${param.packageName} installed=$privacyInstalled")
         if (privacyInstalled) PrivacyDotAnchorHook.init(module, param)
         log(module) { "onInit pkg=${param.packageName}" }
         registerIslandVisibilityListener()
@@ -971,9 +987,11 @@ object KeepIslandHook : BaseHook() {
             )
             lastContentUpdateAt = System.currentTimeMillis()
             keepIslandContentCustomized = texts.first != " " || texts.second.isNotEmpty()
+            plog("island posted restore=$restore")
             cachedModule?.let { log(it) { "keep island ${if (restore) "restored" else "posted"}" } }
             if (hasConfiguredKeepIslandContent()) schedulePeriodicDataUpdate()
         } catch (e: Exception) {
+            plog("island post failed: ${e.message}")
             cachedModule?.let { logError(it, "keep island post failed: ${e.message}") }
         }
     }
