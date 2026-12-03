@@ -327,20 +327,25 @@ object KeepIslandHook : BaseHook() {
      */
     private fun canTakeOverKeepIsland(context: Context): Boolean {
         if (defaultDisplayState(context) == Display.STATE_OFF) return false
-        val canPostTemporarily = !posted &&
-                !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
-        if (!canPostTemporarily && (!posted || !shouldPostKeepNotification())) {
-            plog("canTakeOver=false posted=$posted temporary=$canPostTemporarily")
+        // 用户关掉了「保持灵动岛」：隐私访问自己负责把岛叫出来（或复用还没撤掉的那条），
+        // 这时 posted / shouldPostKeepNotification 都不能作为门槛——它们本来就是 false。
+        val masterOff = !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
+        if (masterOff) {
+            plog("canTakeOver=true (master off) posted=$posted")
+            return true
+        }
+        if (!posted || !shouldPostKeepNotification()) {
+            plog("canTakeOver=false posted=$posted")
             return false
         }
-        val ok = canPostTemporarily || shouldEnableIsland(context)
-        plog("canTakeOver=$ok posted=$posted temporary=$canPostTemporarily")
+        val ok = shouldEnableIsland(context)
+        plog("canTakeOver=$ok posted=$posted")
         return ok
     }
 
     private fun showPrivacyTakeover(context: Context) {
         // 常驻岛被关掉时，这一次访问临时把岛叫出来，访问过期后再撤掉（见 releasePrivacyTemporaryIsland）。
-        val temporary = !posted && !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
+        val temporary = !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
         plog("showTakeover temporary=$temporary posted=$posted")
         if (temporary) privacyTemporaryIsland = true
         renderPrivacyTakeover(context, expanded = true)
