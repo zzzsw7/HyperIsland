@@ -355,6 +355,9 @@
     <string name="settings_extensions">Extensions</string>
     <string name="more_islands">More Islands</string>
     <string name="privacy_island_keep_required">Always-on island is off: the island only pops up while privacy is in use</string>
+    <string name="privacy_island_dismiss_title">After the access ends</string>
+    <string name="privacy_island_dismiss_now">Disappear at once</string>
+    <string name="privacy_island_dismiss_after">Disappear after 2 s</string>
     <string name="system_settings">System Settings</string>
     <string name="ext_island_features">Island features</string>
     <string name="ext_download_manager">Download Manager</string>

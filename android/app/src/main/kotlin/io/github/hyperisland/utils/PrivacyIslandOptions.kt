@@ -28,6 +28,8 @@ internal data class PrivacyIslandOptions(
     val permissions: Set<PrivacyPermission> = PrivacyPermission.entries.toSet(),
     val iconSide: PrivacyIslandSide = PrivacyIslandSide.LEFT,
     val dotScope: PrivacyDotScope = PrivacyDotScope.KEEP_ISLAND,
+    /** 访问结束后多久撤岛：0 = 立即，2000 = 2 秒。 */
+    val dismissDelayMs: Int = 0,
 ) {
     fun movePermissionName(side: PrivacyIslandSide): PrivacyIslandOptions = copy(
         permissionNameSide = side,
@@ -65,14 +67,17 @@ internal data class PrivacyIslandOptions(
         PrivacyPermission.entries.filter { it in permissions }.joinToString(",") { it.storageValue },
         iconSide.storageValue,
         dotScope.storageValue,
+        dismissDelayMs.toString(),
     ).joinToString("|")
 
     companion object {
+        val DISMISS_DELAYS = listOf(0, 2000)
+
         const val ENABLED_KEY = "pref_keep_island_privacy_hint"
         const val KEY = "pref_keep_island_privacy_options"
 
         fun decode(raw: String): PrivacyIslandOptions {
-            val values = raw.split('|', limit = 6)
+            val values = raw.split('|', limit = 7)
             fun side(index: Int, fallback: PrivacyIslandSide): PrivacyIslandSide =
                 PrivacyIslandSide.entries.firstOrNull { it.storageValue == values.getOrNull(index) }
                     ?: fallback
@@ -89,6 +94,7 @@ internal data class PrivacyIslandOptions(
                 iconSide = side(4, PrivacyIslandSide.LEFT),
                 dotScope = PrivacyDotScope.entries.firstOrNull { it.storageValue == values.getOrNull(5) }
                     ?: PrivacyDotScope.KEEP_ISLAND,
+                dismissDelayMs = values.getOrNull(6)?.toIntOrNull()?.takeIf { it in DISMISS_DELAYS } ?: 0,
             )
         }
     }

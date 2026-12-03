@@ -121,9 +121,6 @@ object KeepIslandHook : BaseHook() {
 
     private const val DATA_UPDATE_INTERVAL_MS = 1000L
 
-    /** 隐私圆点接管常驻岛的停留时长。 */
-    private const val PRIVACY_TAKEOVER_MS = 2000L
-
     private const val PRIVACY_ICON_DP = 18
     private const val PRIVACY_ICON_GAP_DP = 2
     private const val PRIVACY_ICON_STRIP_HEIGHT_DP = 24
@@ -291,9 +288,9 @@ object KeepIslandHook : BaseHook() {
         val context = appContext ?: return
         val current = privacyTakeover
         if (selectedAccess.categories.isEmpty()) {
-            // Leave a short access visible for the full takeover duration.
-            if (current != null && !current.expanded) cancelPrivacyTakeover(restore = true)
+            schedulePrivacyDismiss(context)
         } else if (started && canTakeOverKeepIsland(context)) {
+            cancelPrivacyPhase()
             showPrivacyTakeover(context)
         } else {
             renderPrivacyTakeover(context, expanded = current?.expanded == true)
@@ -353,25 +350,24 @@ object KeepIslandHook : BaseHook() {
         // 这里直接发，不走 evaluateKeepIsland：那条路会牵动「真实通知自动隐藏」的跟踪状态，
         // 而这次只是一次性的隐私提示。
         if (temporary && !posted) postKeepIsland(context, restore = false)
-        if (privacyTakeover?.expanded == true) schedulePrivacyDotPhase()
+        // 不再 2 秒后收缩：访问期间一直保持展开，消失时机由「访问结束后」选项决定。
     }
 
-    private fun schedulePrivacyDotPhase() {
+    /** 访问结束后的收尾：立即撤，或按选项再留 2 秒。 */
+    private fun schedulePrivacyDismiss(context: Context) {
         cancelPrivacyPhase()
+        val delay = privacyOptions.dismissDelayMs
+        plog("dismiss delay=$delay")
+        if (delay <= 0) {
+            cancelPrivacyTakeover(restore = true)
+            return
+        }
         val runnable = Runnable {
             privacyPhaseRunnable = null
-            val ctx = appContext ?: return@Runnable
-            if (privacyAccess.categories.isEmpty()) {
-                privacyTakeover = null
-                syncPrivacyDot()
-                releasePrivacyTemporaryIsland(ctx)
-                updateKeepIslandContent(ctx, force = true)
-            } else {
-                renderPrivacyTakeover(ctx, expanded = false)
-            }
+            if (privacyAccess.categories.isEmpty()) cancelPrivacyTakeover(restore = true)
         }
         privacyPhaseRunnable = runnable
-        mainHandler.postDelayed(runnable, PRIVACY_TAKEOVER_MS)
+        mainHandler.postDelayed(runnable, delay.toLong())
     }
 
     private fun cancelPrivacyPhase() {

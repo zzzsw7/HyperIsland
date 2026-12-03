@@ -118,6 +118,21 @@ internal fun PrivacyIslandPage(
                     items = PrivacyDotScope.entries.map { stringResource(it.labelRes) },
                     selectedIndex = options.dotScope.ordinal,
                 ) { index -> update(options.copy(dotScope = PrivacyDotScope.entries[index])) }
+                PreferenceDropdown(
+                    title = stringResource(R.string.privacy_island_dismiss_title),
+                    summary = null,
+                    icon = null,
+                    items = PrivacyIslandOptions.DISMISS_DELAYS.map {
+                        stringResource(
+                            if (it == 0) R.string.privacy_island_dismiss_now
+                            else R.string.privacy_island_dismiss_after,
+                        )
+                    },
+                    selectedIndex = PrivacyIslandOptions.DISMISS_DELAYS
+                        .indexOf(options.dismissDelayMs).coerceAtLeast(0),
+                ) { index ->
+                    update(options.copy(dismissDelayMs = PrivacyIslandOptions.DISMISS_DELAYS[index]))
+                }
                 ArrowPreference(
                     title = stringResource(R.string.privacy_island_permission_types),
                     insideMargin = SettingsItemMargin,

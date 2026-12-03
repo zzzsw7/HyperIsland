@@ -212,7 +212,14 @@ internal class PrivacyAccessMonitor(
         if (previous == null && !policy.shouldShow(category, key.op, key.uid, key.packageName)) return
         val wasVisible = previous != null
         val access = previous ?: Access().also { accesses[key] = it }
-        if (active == null) access.notedUntil = now + NOTED_DURATION_MS else access.active = active
+        if (active == null) {
+            // 只有「使用了一次」的事件（拍照、一次性定位）：留很短一段时间让它能看见。
+            access.notedUntil = now + NOTED_DURATION_MS
+        } else {
+            access.active = active
+            // 访问结束立即算不可见；岛还留多久由 KeepIslandHook 的「访问结束后」选项决定。
+            if (!active) access.notedUntil = 0
+        }
 
         val visible = access.active || access.notedUntil > now
         if (!visible) accesses.remove(key)
@@ -242,7 +249,7 @@ internal class PrivacyAccessMonitor(
     }
 
     private companion object {
-        const val NOTED_DURATION_MS = 5_000L
+        const val NOTED_DURATION_MS = 2_000L
         const val MAX_ACCESSES = 256
         const val DEFAULT_DEVICE_ID = 0
         const val NO_ATTRIBUTION_CHAIN = -1
