@@ -93,6 +93,8 @@ internal data class PrivacyIslandOptions(
         val DISMISS_DELAYS = listOf(-1, 0, 2000)
 
         const val ENABLED_KEY = "pref_keep_island_privacy_hint"
+        /** 全局开关：开着走本 fork 的「不依赖常驻岛」逻辑，关着回到上游原版。 */
+        const val ENHANCED_KEY = "pref_keep_island_privacy_enhanced"
         const val KEY = "pref_keep_island_privacy_options"
 
         fun decode(raw: String): PrivacyIslandOptions {
