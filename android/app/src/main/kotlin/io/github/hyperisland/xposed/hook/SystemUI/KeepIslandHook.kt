@@ -37,6 +37,7 @@ import io.github.hyperisland.R
 import io.github.hyperisland.utils.IslandBehaviorConfig
 import io.github.hyperisland.utils.KEEP_ISLAND_MASTER_KEY
 import io.github.hyperisland.utils.PrivacyDotScope
+import io.github.hyperisland.utils.PrivacyIslandMode
 import io.github.hyperisland.utils.PrivacyIslandOptions
 import io.github.hyperisland.utils.PrivacyIslandSide
 import io.github.hyperisland.xposed.ConfigManager
@@ -62,7 +63,6 @@ import org.json.JSONArray
 object KeepIslandHook : BaseHook() {
 
     private const val TAG = "HyperIsland[KeepIsland]"
-
     private const val PREF_KEY = "pref_keep_island"
 
     private const val PREF_KEY_PREFIX = "pref_keep_island_"
@@ -107,6 +107,8 @@ object KeepIslandHook : BaseHook() {
 
     private const val KEEP_ISLAND_NOTIF_ID = 0x4B494B49
 
+    private const val PRIVACY_ISLAND_NOTIF_ID = 0x50524956
+    private const val PRIVACY_ISLAND_CHANNEL = "privacy_island"
     private const val KEEP_ISLAND_CHANNEL = "keep_island"
 
     const val ACTION_REFRESH_KEEP_ISLAND =
@@ -119,10 +121,10 @@ object KeepIslandHook : BaseHook() {
 
     private const val DATA_UPDATE_INTERVAL_MS = 1000L
 
-    /** 隐私岛展开显示的时长，之后按「显示时长」的选项处理。 */
+    /** 隐私圆点接管常驻岛的停留时长。 */
     private const val PRIVACY_TAKEOVER_MS = 2000L
 
-    /** 原版行为：访问结束后岛再留 5 秒（AppOps noted 的保持期）。 */
+    /** 上游行为：访问结束后岛再留 5 秒。 */
     private const val ORIGINAL_HOLD_MS = 5_000L
 
     private const val PRIVACY_ICON_DP = 18
@@ -146,10 +148,10 @@ object KeepIslandHook : BaseHook() {
     private var privacyInstalled = false
     private var privacyEnabled = false
 
-    /** 「全局开关」：true = 本 fork 的逻辑（不依赖常驻岛），false = 上游原版。 */
+    /** 「全局隐私岛开关」：true = 本 fork 的逻辑，false = 上游原版。 */
     private var privacyEnhanced = true
 
-    /** 这次隐私访问是为它临时叫出来的岛（用户关掉了「保持灵动岛」时）。 */
+    /** 这次访问是为它临时叫出来的岛（常驻岛关着时）。 */
     private var privacyTemporaryIsland = false
     private var privacyOptions = PrivacyIslandOptions()
     private var observedPrivacyAccess = PrivacyAccessSnapshot()
@@ -160,6 +162,17 @@ object KeepIslandHook : BaseHook() {
     @Volatile
     private var privacyTakeover: PrivacyTakeover? = null
 
+    // A null value means the independent island is not currently posted.
+    private var independentIslandExpanded: Boolean? = null
+    private val emptyPrivacyIslandIcon by lazy {
+        Icon.createWithBitmap(Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888))
+    }
+    private val removeIndependentPrivacyIsland = Runnable {
+        appContext?.let { context ->
+            if (independentIslandExpanded != null) IslandDispatcher.cancel(context, PRIVACY_ISLAND_NOTIF_ID)
+        }
+        independentIslandExpanded = null
+    }
     private var privacyPhaseRunnable: Runnable? = null
 
     private var restoreRunnable: Runnable? = null
@@ -293,14 +306,18 @@ object KeepIslandHook : BaseHook() {
         val current = privacyTakeover
         if (selectedAccess.categories.isEmpty()) {
             cancelPrivacyPhase()
-            // 原版（全局开关关着，或显示时长选了「默认」）：结束后再留 5 秒。
-            val original = !privacyEnhanced || privacyOptions.dismissDelayMs < 0
+            // 上游行为：结束时岛再留 5 秒。我们的「显示时长」覆盖它。
+            val original = !privacyEnhanced ||
+                    privacyOptions.mode == PrivacyIslandMode.INDEPENDENT ||
+                    privacyOptions.dismissDelayMs < 0
             if (original) {
                 scheduleOriginalDismiss()
-            } else {
-                cancelPrivacyTakeover(restore = true)
+            } else if (current?.expanded == true) {
+                syncPrivacyDot()
+            } else if (current != null) {
+                cancelPrivacyTakeover(restore = true, fadeDot = true)
             }
-        } else if (started && canTakeOverKeepIsland(context)) {
+        } else if (started && (privacyOptions.mode == PrivacyIslandMode.INDEPENDENT || canTakeOverKeepIsland(context))) {
             cancelPrivacyPhase()
             showPrivacyTakeover(context)
         } else {
@@ -314,83 +331,76 @@ object KeepIslandHook : BaseHook() {
     private fun refreshPrivacyOptions(refreshContent: Boolean) {
         val next = readPrivacyOptions()
         privacyEnhanced = ConfigManager.getBoolean(PrivacyIslandOptions.ENHANCED_KEY, true)
-        // 原版要求「保持灵动岛」开着；开了全局开关就不再需要它（隐私访问临时把岛叫出来）。
         val enabled = ConfigManager.getBoolean(PrivacyIslandOptions.ENABLED_KEY, false) &&
                 (privacyEnhanced || !next.needsKeepIsland(
                     ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true),
                 ))
         if (next == privacyOptions && enabled == privacyEnabled) return
+        val modeChanged = next.mode != privacyOptions.mode
+        if (modeChanged) cancelPrivacyTakeover(restore = refreshContent)
         privacyEnabled = enabled
         privacyOptions = next
-        PrivacyDotOverlay.setScope(next.dotScope)
         privacyAccess = observedPrivacyAccess.forPermissions(next.permissions)
         if (!enabled || privacyAccess.categories.isEmpty()) {
             cancelPrivacyTakeover(restore = refreshContent)
             return
         }
         val context = appContext ?: return
-        val current = privacyTakeover
-        renderPrivacyTakeover(context, expanded = current?.expanded == true, refreshContent = refreshContent)
+        if (modeChanged && next.mode == PrivacyIslandMode.INDEPENDENT) {
+            showPrivacyTakeover(context)
+        } else {
+            renderPrivacyTakeover(context, expanded = privacyTakeover?.expanded == true, refreshContent = refreshContent)
+        }
     }
 
     /**
-     * 常驻岛在显示时直接接管；用户把「保持灵动岛」关掉时，隐私访问也可以临时把岛叫出来
-     * （见 [showPrivacyTakeover]），否则这次访问就没有地方显示。被真实通知挤掉、横屏、息屏仍然跳过。
+     * 只有常驻岛真的在显示时才接管：被真实通知挤掉、横屏隐藏、息屏都直接跳过。
+     *
+     * 开了「全局隐私岛开关」且关掉常驻岛时，隐私访问可以临时把岛叫出来（见 showPrivacyTakeover），
+     * 这时 posted / shouldPostKeepNotification 不能作为门槛。
      */
     private fun canTakeOverKeepIsland(context: Context): Boolean {
         if (defaultDisplayState(context) == Display.STATE_OFF) return false
-        // 全局开关关掉时完全按原版：没有常驻岛就不接管。
         if (!privacyEnhanced) {
-            val ok = posted && shouldPostKeepNotification() && shouldEnableIsland(context)
-            return ok
+            if (!posted || !shouldPostKeepNotification()) return false
+            return shouldEnableIsland(context)
         }
-        // 用户关掉了「保持灵动岛」：隐私访问自己负责把岛叫出来（或复用还没撤掉的那条），
-        // 这时 posted / shouldPostKeepNotification 都不能作为门槛——它们本来就是 false。
-        val masterOff = !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
-        if (masterOff) {
-            return true
-        }
-        if (!posted || !shouldPostKeepNotification()) {
-            return false
-        }
-        val ok = shouldEnableIsland(context)
-        return ok
+        if (!ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)) return true
+        if (!posted || !shouldPostKeepNotification()) return false
+        return shouldEnableIsland(context)
     }
 
     private fun showPrivacyTakeover(context: Context) {
-        // 常驻岛被关掉时，这一次访问临时把岛叫出来，访问过期后再撤掉（见 releasePrivacyTemporaryIsland）。
-        val temporary = privacyEnhanced && !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
+        val temporary = privacyEnhanced &&
+                privacyOptions.mode == PrivacyIslandMode.ATTACHED &&
+                !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
         if (temporary) privacyTemporaryIsland = true
         renderPrivacyTakeover(context, expanded = true)
         // 先把 takeover 状态写好再发，岛出来第一帧就是隐私内容。
-        // 这里直接发，不走 evaluateKeepIsland：那条路会牵动「真实通知自动隐藏」的跟踪状态，
-        // 而这次只是一次性的隐私提示。
         if (temporary && !posted) postKeepIsland(context, restore = false)
         if (privacyTakeover?.expanded == true) schedulePrivacyDotPhase()
     }
 
-    /** 原版：访问结束后再留 [ORIGINAL_HOLD_MS]，期间有新访问会被新的一轮取消。 */
-    private fun scheduleOriginalDismiss() {
-        val runnable = Runnable {
-            privacyPhaseRunnable = null
-            cancelPrivacyTakeover(restore = true)
-        }
-        privacyPhaseRunnable = runnable
-        mainHandler.postDelayed(runnable, ORIGINAL_HOLD_MS)
-    }
-
-    /**
-     * 展开显示 [PRIVACY_TAKEOVER_MS] 之后的收尾：
-     * - 「访问结束后消失」：收成圆点，留到访问结束（圆点本身被关掉时直接撤）；
-     * - 「弹出后两秒消失」：整条撤掉，不管访问还在不在。
-     */
     private fun schedulePrivacyDotPhase() {
         cancelPrivacyPhase()
-        val mode = privacyOptions.dismissDelayMs
-        // 「访问结束后消失」：岛一直展开着，等访问真的结束（handlePrivacyAccessChanged 里撤）。
-        if (mode == 0) {
+        if (privacyOptions.mode == PrivacyIslandMode.INDEPENDENT) {
+            // 独立岛不收缩，交给上游的 2 秒阶段处理（结束时由 handlePrivacyAccessChanged 收尾）。
+            val runnable = Runnable {
+                privacyPhaseRunnable = null
+                val ctx = appContext ?: return@Runnable
+                if (privacyAccess.categories.isEmpty()) {
+                    cancelPrivacyTakeover(restore = true)
+                } else {
+                    renderPrivacyTakeover(ctx, expanded = false)
+                }
+            }
+            privacyPhaseRunnable = runnable
+            mainHandler.postDelayed(runnable, PRIVACY_TAKEOVER_MS)
             return
         }
+        val mode = privacyOptions.dismissDelayMs
+        // 「访问结束后消失」：岛一直展开着，等访问真的结束再撤。
+        if (mode == 0) return
         val runnable = Runnable {
             privacyPhaseRunnable = null
             val ctx = appContext ?: return@Runnable
@@ -398,7 +408,7 @@ object KeepIslandHook : BaseHook() {
                 cancelPrivacyTakeover(restore = true)
                 return@Runnable
             }
-            // 弹出后两秒消失；或者原版要收成圆点、但圆点被关掉了 —— 都没有可留的东西。
+            // 弹出后两秒消失；或原版要收成圆点、但圆点被关掉了 —— 都没有可留的东西。
             val hideAtOnce = mode >= PRIVACY_TAKEOVER_MS ||
                     privacyOptions.dotScope == PrivacyDotScope.OFF
             if (hideAtOnce) {
@@ -409,6 +419,16 @@ object KeepIslandHook : BaseHook() {
         }
         privacyPhaseRunnable = runnable
         mainHandler.postDelayed(runnable, PRIVACY_TAKEOVER_MS)
+    }
+
+    /** 上游：访问结束后再留 [ORIGINAL_HOLD_MS]；期间有新访问会被新的一轮取消。 */
+    private fun scheduleOriginalDismiss() {
+        val runnable = Runnable {
+            privacyPhaseRunnable = null
+            cancelPrivacyTakeover(restore = true)
+        }
+        privacyPhaseRunnable = runnable
+        mainHandler.postDelayed(runnable, ORIGINAL_HOLD_MS)
     }
 
     private fun cancelPrivacyPhase() {
@@ -441,7 +461,7 @@ object KeepIslandHook : BaseHook() {
         if (!showExpanded) cancelPrivacyPhase()
         val iconSide = if (showExpanded) privacyOptions.iconSide else PrivacyIslandSide.HIDDEN
         val iconStrip = if (iconSide != PrivacyIslandSide.HIDDEN) createPrivacyIcon(context, categories) else null
-        privacyTakeover = PrivacyTakeover(
+        val takeover = PrivacyTakeover(
             categories = categories,
             expanded = showExpanded,
             icon = when {
@@ -454,35 +474,92 @@ object KeepIslandHook : BaseHook() {
             color = categories.last().color,
             texts = texts.first.ifBlank { " " } to texts.second,
         )
-        if (refreshContent && (showExpanded || wasExpanded)) updateKeepIslandContent(context, force = true)
+        privacyTakeover = takeover
+        if (privacyOptions.mode == PrivacyIslandMode.INDEPENDENT) {
+            updateIndependentPrivacyIsland(context, takeover)
+        } else if (refreshContent && (showExpanded || wasExpanded)) {
+            updateKeepIslandContent(context, force = true)
+        }
         syncPrivacyDot()
         diag { "privacy takeover categories=$categories expanded=$showExpanded pkg=$packageName" }
     }
 
+    private fun updateIndependentPrivacyIsland(context: Context, takeover: PrivacyTakeover) {
+        mainHandler.removeCallbacks(removeIndependentPrivacyIsland)
+        if (!takeover.expanded && independentIslandExpanded == false) return
+
+        val request = IslandRequest(
+            title = takeover.texts.first,
+            content = takeover.texts.second.ifBlank { " " },
+            icon = takeover.icon ?: emptyPrivacyIslandIcon,
+            bigIslandLeftImage = takeover.leftIconStrip,
+            bigIslandRightImage = takeover.rightIconStrip,
+            notifId = PRIVACY_ISLAND_NOTIF_ID,
+            timeoutSecs = Int.MAX_VALUE,
+            firstFloat = false,
+            enableFloat = false,
+            showNotification = false,
+            preserveStatusBarSmallIcon = false,
+            isOngoing = true,
+            showIslandIcon = takeover.leftIconStrip != null,
+            sourcePackage = "io.github.hyperisland",
+            sourceChannelId = PRIVACY_ISLAND_CHANNEL,
+            highlightColor = takeover.color.takeIf { takeover.expanded },
+            showLeftHighlightColor = takeover.texts.first.isNotBlank(),
+            showRightHighlightColor = takeover.texts.second.isNotBlank(),
+            islandOnly = true,
+            updatable = independentIslandExpanded != null,
+        )
+        if (IslandDispatcher.post(context, request)) independentIslandExpanded = takeover.expanded
+    }
+
     private fun syncPrivacyDot() {
         val takeover = privacyTakeover
-        val showDot = takeover != null && !takeover.expanded && privacyEnabled &&
-                privacyOptions.dotScope != PrivacyDotScope.OFF
-        if (!showDot) {
+        val access = privacyAccess.dotAccess
+        val side = privacyOptions.dotSide
+        if (!privacyEnabled || access == null || takeover == null ||
+            (takeover.expanded && takeover.hasContentOn(side))
+        ) {
             PrivacyDotOverlay.setColor(null)
             return
         }
-        PrivacyDotOverlay.setColor(privacyAccess.dotAccess?.let { Color.parseColor(it.color) }, privacyOptions.dotSide)
+        if (privacyOptions.dotScope == PrivacyDotScope.OFF) {
+            PrivacyDotOverlay.setColor(null)
+            return
+        }
+        val host = when (privacyOptions.mode) {
+            PrivacyIslandMode.ATTACHED -> PrivacyDotHost.KEEP_ISLAND
+            PrivacyIslandMode.INDEPENDENT -> PrivacyDotHost.INDEPENDENT_ISLAND
+        }
+        PrivacyDotOverlay.setColor(
+            color = Color.parseColor(access.color),
+            side = side,
+            primaryHost = host,
+            showOnOtherIslands = !takeover.expanded && privacyOptions.dotScope == PrivacyDotScope.ALL_ISLANDS,
+        )
     }
 
-    private fun cancelPrivacyTakeover(restore: Boolean) {
+    private fun cancelPrivacyTakeover(restore: Boolean, fadeDot: Boolean = false) {
         cancelPrivacyPhase()
-        val wasExpanded = privacyTakeover?.expanded == true
+        appContext?.let { releasePrivacyTemporaryIsland(it) }
+        val wasExpanded = attachedPrivacyTakeover()?.expanded == true
         privacyTakeover = null
         PrivacyDotOverlay.setColor(null)
-        appContext?.let { releasePrivacyTemporaryIsland(it) }
+        mainHandler.removeCallbacks(removeIndependentPrivacyIsland)
+        if (independentIslandExpanded != null) {
+            if (fadeDot) {
+                mainHandler.postDelayed(removeIndependentPrivacyIsland, PrivacyDotOverlay.ANIMATION_DURATION_MS)
+            } else {
+                removeIndependentPrivacyIsland.run()
+            }
+        }
         if (restore && wasExpanded) appContext?.let { updateKeepIslandContent(it, force = true) }
     }
 
     /**
      * 撤掉为这次隐私访问临时叫出来的岛。
      *
-     * 直接走 dispatcher，不回到 [evaluateKeepIsland] / [cancelKeepIsland]：那两条路径在
+     * 直接走 dispatcher，不回到 evaluateKeepIsland / cancelKeepIsland：那两条路径在
      * 「隐私还开着」时会把 takeover 再渲染一遍，绕成递归。
      */
     private fun releasePrivacyTemporaryIsland(context: Context) {
@@ -495,6 +572,9 @@ object KeepIslandHook : BaseHook() {
         cachedPanelFocusContent = null
         cancelPeriodicDataUpdate()
     }
+
+    private fun attachedPrivacyTakeover(): PrivacyTakeover? =
+        privacyTakeover.takeIf { privacyOptions.mode == PrivacyIslandMode.ATTACHED }
 
     private fun createPrivacyIcon(context: Context, categories: List<PrivacyAccess>): Icon {
         val resources = context.resources
@@ -788,10 +868,19 @@ object KeepIslandHook : BaseHook() {
         closeHandoff = null
     }
 
-    internal fun isKeepIslandKey(key: String): Boolean {
-        val parts = key.split('|', limit = 4)
-        return parts.getOrNull(1) == "com.android.systemui" &&
-                parts.getOrNull(2)?.toIntOrNull() == KEEP_ISLAND_NOTIF_ID
+    internal fun isKeepIslandKey(key: String): Boolean =
+        privacyDotHost(key) == PrivacyDotHost.KEEP_ISLAND
+
+    internal fun privacyDotHost(key: String): PrivacyDotHost =
+        privacyDotHost(key.split('|', limit = 4))
+
+    private fun privacyDotHost(parts: List<String>): PrivacyDotHost {
+        if (parts.getOrNull(1) != "com.android.systemui") return PrivacyDotHost.OTHER
+        return when (parts.getOrNull(2)?.toIntOrNull()) {
+            KEEP_ISLAND_NOTIF_ID -> PrivacyDotHost.KEEP_ISLAND
+            PRIVACY_ISLAND_NOTIF_ID -> PrivacyDotHost.INDEPENDENT_ISLAND
+            else -> PrivacyDotHost.OTHER
+        }
     }
 
     private fun hookApplicationOnCreate(module: XposedModule, param: PackageLoadedParam) {
@@ -955,7 +1044,7 @@ object KeepIslandHook : BaseHook() {
 
     private fun postKeepIsland(context: android.content.Context, restore: Boolean) {
         try {
-            val takeover = privacyTakeover
+            val takeover = attachedPrivacyTakeover()
             val takeoverExpanded = takeover?.expanded == true
             val configuredHighlight = profileString(PREF_KEY_HIGHLIGHT_COLOR, "")
                 .takeIf { it.isNotBlank() }
@@ -1042,7 +1131,7 @@ object KeepIslandHook : BaseHook() {
     ) {
         if (!posted || !shouldPostKeepNotification()) return
         if (defaultDisplayState(context) == Display.STATE_OFF) return
-        val takeover = privacyTakeover
+        val takeover = attachedPrivacyTakeover()
         val takeoverExpanded = takeover?.expanded == true
         val texts = if (takeoverExpanded) takeover.texts else resolveKeepIslandTexts()
         try {
@@ -2057,7 +2146,7 @@ object KeepIslandHook : BaseHook() {
             autoHideTrackingEnabled = false
             lastContentUpdateSignature = null
             cachedPanelFocusContent = null
-            if (privacyInstalled) {
+            if (privacyInstalled && privacyOptions.mode == PrivacyIslandMode.ATTACHED) {
                 if (privacyEnabled && privacyAccess.categories.isNotEmpty()) {
                     renderPrivacyTakeover(context, expanded = false, refreshContent = false)
                 } else {
@@ -2233,6 +2322,12 @@ object KeepIslandHook : BaseHook() {
             get() = iconStrip.takeIf { iconSide == PrivacyIslandSide.RIGHT }
         val focusText: String
             get() = listOf(texts.first, texts.second).filter { it.isNotBlank() }.joinToString(" · ")
+
+        fun hasContentOn(side: PrivacyIslandSide): Boolean = when (side) {
+            PrivacyIslandSide.LEFT -> leftIconStrip != null || texts.first.isNotBlank()
+            PrivacyIslandSide.RIGHT -> rightIconStrip != null || texts.second.isNotBlank()
+            PrivacyIslandSide.HIDDEN -> true
+        }
     }
 
     private data class PanelPalette(

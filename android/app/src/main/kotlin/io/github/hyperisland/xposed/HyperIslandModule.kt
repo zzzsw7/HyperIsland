@@ -54,10 +54,12 @@ import io.github.hyperisland.xposed.hook.IslandDispatcherHook
 import io.github.hyperisland.xposed.hook.SystemUI.outline.IslandOuterGlowHook
 import io.github.hyperisland.xposed.hook.IslandBurnInDebugHook
 import io.github.hyperisland.xposed.hook.IslandTextColorHook
+import io.github.hyperisland.pet.CatIslandHook
 import io.github.hyperisland.xposed.hook.KeepIslandHook
 import io.github.hyperisland.xposed.hook.MarqueeHook
 import io.github.hyperisland.xposed.hook.SettingsHomeEntryHook
 import io.github.hyperisland.xposed.hook.TextShadeHook
+import io.github.hyperisland.xposed.hook.PREF_ALLOW_LOCKSCREEN_AUTO_EXPAND
 import io.github.hyperisland.xposed.hook.TempHiddenBehaviorHook
 import io.github.hyperisland.xposed.hook.IslandFontTuningHook
 import io.github.hyperisland.xposed.hook.IslandTextAlignHook
@@ -143,7 +145,9 @@ class HyperIslandModule : XposedModule() {
                 IslandDimenHook.init(this, param)
                 IslandTopOffsetHook.init(this, param)
                 IslandOutlineHook.init(this, param)
-                if (ConfigManager.getBoolean("pref_temp_hide_behavior_enabled", false)) {
+                if (ConfigManager.getBoolean("pref_temp_hide_behavior_enabled", false) ||
+                    ConfigManager.getBoolean(PREF_ALLOW_LOCKSCREEN_AUTO_EXPAND, false)
+                ) {
                     TempHiddenBehaviorHook.init(this, param)
                 }
                 // Hook 拓展：截屏时隐藏超级岛（执行端）。
@@ -161,6 +165,7 @@ class HyperIslandModule : XposedModule() {
                 IslandSwipeActionHook.init(this, param)
                 SingleIslandDispatchHook.init(this, param)
                 KeepIslandHook.init(this, param)
+                CatIslandHook.init(this, param)
                 if (ConfigManager.getBoolean("pref_wifi_tile_disconnect_only", false)) {
                     WifiTileDisconnectHook.init(this, param)
                 }

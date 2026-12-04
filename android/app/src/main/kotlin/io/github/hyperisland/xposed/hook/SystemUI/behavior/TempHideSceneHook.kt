@@ -13,6 +13,8 @@ import java.lang.reflect.Method
 import java.lang.reflect.Proxy
 import java.util.WeakHashMap
 
+internal const val PREF_ALLOW_LOCKSCREEN_AUTO_EXPAND = "pref_temp_hide_allow_lockscreen_auto_expand"
+
 /**
  * Applies scene preferences at the island's hide decision. The plugin still receives the
  * real inputs for keyguard, shade, credential verification and status-bar icon visibility.
@@ -51,7 +53,12 @@ internal class TempHideSceneHook(controllerClass: Class<*>) {
     private val iconsVisible = flag("getShowNotificationIcons")
     private val statusBarViewVisible = flag("getStatusBarViewShowing")
     private val statusBarDisappeared = flag("getStatusBarDisappearance")
-    private val immerseIsland = flag("getImmerseIslandShow")
+    // OS3 has no immersive-island exception to status-bar disappearance.
+    private val immerseIsland = try {
+        flag("getImmerseIslandShow")
+    } catch (_: NoSuchMethodException) {
+        null
+    }
     private val screenPinning = flag("getScreenPinning")
     private val miPlay = flag("getMiPlayShow")
     private val desktopAnimating = flag("getDeskTopAnimating")
@@ -61,9 +68,11 @@ internal class TempHideSceneHook(controllerClass: Class<*>) {
     private val nativeRead = ThreadLocal<Boolean>()
     @Volatile private var ready = false
 
-    fun install(module: XposedModule): Int {
-        require(flowClass.isInterface)
-        require(Scene.entries.all { it.type in hideTypes })
+    fun install(module: XposedModule, customizeHiding: Boolean): Int {
+        if (customizeHiding) {
+            require(flowClass.isInterface)
+            require(Scene.entries.all { it.type in hideTypes })
+        }
         val hooks = mutableListOf<HookHandle>()
         try {
             hooks += module.profiledHook(OWNER, handleAction).intercept { chain ->
@@ -77,8 +86,13 @@ internal class TempHideSceneHook(controllerClass: Class<*>) {
                 val window = window(state)
                 window.update(bundle)
                 val result = chain.proceed()
-                runCatching { scheduleRefresh(controller, state, window) }
+                if (customizeHiding) runCatching { scheduleRefresh(controller, state, window) }
                 result
+            }
+            if (!customizeHiding) {
+                hooks += installLockscreenAutoExpand(module)
+                ready = true
+                return hooks.size
             }
             (controlCenterCallbacks + lockScreen).forEach { callback ->
                 hooks += module.profiledHook(OWNER, callback).intercept { chain ->
@@ -130,25 +144,60 @@ internal class TempHideSceneHook(controllerClass: Class<*>) {
         return hooks.size
     }
 
+    fun installAutoExpandWithHiding(module: XposedModule): Int {
+        installLockscreenAutoExpand(module)
+        return 1
+    }
+
+    private fun installLockscreenAutoExpand(module: XposedModule): HookHandle {
+        val canExpand = method(
+            viewClass, "canExpanded", Boolean::class.javaPrimitiveType!!, View::class.java, String::class.java,
+        )
+        val commonUtils = viewClass.classLoader!!.loadClass("miui.systemui.util.CommonUtils")
+        val isTablet = method(commonUtils, "getIS_TABLET").invoke(commonUtils.getField("INSTANCE").get(null)) as Boolean
+        runCatching { module.deoptimize(canExpand) }
+        return module.profiledHook(OWNER, canExpand).intercept { chain ->
+            // Newer plugins cast the appearance flow to its concrete class inside canExpanded.
+            // Let the plugin read its own flow and override only a shade-based rejection.
+            val original = chain.proceed()
+            if (original != false || !ready || chain.args.firstOrNull() != true ||
+                chain.args.getOrNull(1) !is View || !ConfigManager.getBoolean(PREF_ALLOW_LOCKSCREEN_AUTO_EXPAND, false)
+            ) return@intercept original
+
+            runCatching {
+                val state = getState.invoke(getViewController.invoke(chain.thisObject))!!
+                interactive(state) && !controlCenter(state) && !controlCenterSwiped(state) &&
+                    shadeExpanded(state) && activeScene(state, window(state)) == Scene.LOCK_SCREEN &&
+                    !(isTablet && miPlay(state))
+            }.getOrDefault(false)
+        }
+    }
+
     private fun effectiveDecision(state: Any, knownWindow: Window? = null): Decision? {
         if (Scene.entries.all(Scene::hides)) return null
         return runCatching {
             val window = knownWindow ?: window(state)
             if (!interactive(state) || controlCenter(state) || controlCenterSwiped(state) ||
                 miPlay(state) || screenPinning(state) || desktopAnimating(state) || kidSpace(state) ||
-                (statusBarDisappeared(state) && !immerseIsland(state)) ||
+                (statusBarDisappeared(state) && immerseIsland?.invoke(state) != true) ||
                 (!statusBarViewVisible(state) && (window.statusBarViewExplicitlyHidden || iconsVisible(state)))
             ) return null
 
-            val scene = Scene.active(
-                locked = locked(state),
-                bouncer = bouncer(state),
-                shadeVisible = shadeVisible(state),
-                shadeExpanded = shadeExpanded(state),
-                shadeSwiped = shadeSwiped(state) || window.shadeHeightActive,
-            ) ?: return null
+            val scene = activeScene(state, window) ?: return null
             Decision(scene, scene.hides())
         }.getOrNull()
+    }
+
+    private fun activeScene(state: Any, window: Window): Scene? {
+        val isLocked = locked(state)
+        return Scene.active(
+            locked = isLocked,
+            bouncer = bouncer(state),
+            shadeVisible = shadeVisible(state),
+            shadeExpanded = shadeExpanded(state),
+            shadeSwiped = shadeSwiped(state) || window.shadeHeightActive,
+            lockedShadeActive = if (isLocked) LockscreenNotificationShade.isActive() else null,
+        )
     }
 
     private fun scheduleRefresh(controller: Any, state: Any, window: Window) {
@@ -262,10 +311,11 @@ internal class TempHideSceneHook(controllerClass: Class<*>) {
                 shadeVisible: Boolean,
                 shadeExpanded: Boolean,
                 shadeSwiped: Boolean,
+                lockedShadeActive: Boolean? = null,
             ): Scene? = when {
                 bouncer -> CREDENTIALS
-                // On keyguard, appearance alone can be part of the lock-screen transition.
-                (shadeExpanded || shadeSwiped) && (!locked || shadeVisible) -> NOTIFICATIONS
+                (lockedShadeActive ?: ((shadeExpanded || shadeSwiped) && (!locked || shadeVisible))) ->
+                    NOTIFICATIONS
                 locked -> LOCK_SCREEN
                 else -> null
             }

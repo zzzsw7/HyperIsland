@@ -16,10 +16,23 @@ internal enum class PrivacyPermission(val storageValue: String, val labelRes: In
     MICROPHONE("microphone", R.string.privacy_island_microphone),
 }
 
-internal enum class PrivacyDotScope(val storageValue: String, val labelRes: Int) {
-    KEEP_ISLAND("keep", R.string.privacy_island_dot_scope_keep),
-    ALL_ISLANDS("all", R.string.privacy_island_dot_scope_all),
-    OFF("off", R.string.privacy_island_dot_off),
+internal enum class PrivacyIslandMode(val storageValue: String, val labelRes: Int, val summaryRes: Int) {
+    ATTACHED("attached", R.string.privacy_island_mode_attached, R.string.privacy_island_mode_attached_summary),
+    INDEPENDENT("independent", R.string.privacy_island_mode_independent, R.string.privacy_island_mode_independent_summary),
+}
+
+internal enum class PrivacyDotScope(val storageValue: String) {
+    PRIMARY_ISLAND("keep"),
+    ALL_ISLANDS("all"),
+    OFF("off");
+
+    fun labelRes(mode: PrivacyIslandMode): Int = when (this) {
+        ALL_ISLANDS -> R.string.privacy_island_dot_scope_all
+        OFF -> R.string.privacy_island_dot_off
+        PRIMARY_ISLAND ->
+            if (mode == PrivacyIslandMode.INDEPENDENT) R.string.privacy_island_dot_scope_independent
+            else R.string.privacy_island_dot_scope_keep
+    }
 }
 
 internal data class PrivacyIslandOptions(
@@ -28,7 +41,8 @@ internal data class PrivacyIslandOptions(
     val dotSide: PrivacyIslandSide = PrivacyIslandSide.RIGHT,
     val permissions: Set<PrivacyPermission> = PrivacyPermission.entries.toSet(),
     val iconSide: PrivacyIslandSide = PrivacyIslandSide.LEFT,
-    val dotScope: PrivacyDotScope = PrivacyDotScope.KEEP_ISLAND,
+    val dotScope: PrivacyDotScope = PrivacyDotScope.PRIMARY_ISLAND,
+    val mode: PrivacyIslandMode = PrivacyIslandMode.ATTACHED,
     /**
      * 显示时长：-1 = 默认（原版：2 秒后收成圆点，访问结束后再留 5 秒），
      * 0 = 访问结束后消失，2000 = 弹出后两秒就整条消失。
@@ -62,7 +76,7 @@ internal data class PrivacyIslandOptions(
         iconSide != PrivacyIslandSide.HIDDEN || texts.first.isNotBlank() || texts.second.isNotBlank()
 
     fun needsKeepIsland(keepIslandEnabled: Boolean): Boolean =
-        dotScope == PrivacyDotScope.KEEP_ISLAND && !keepIslandEnabled
+        mode == PrivacyIslandMode.ATTACHED && dotScope == PrivacyDotScope.PRIMARY_ISLAND && !keepIslandEnabled
 
     fun encode(): String = listOf(
         permissionNameSide.storageValue,
@@ -71,6 +85,7 @@ internal data class PrivacyIslandOptions(
         PrivacyPermission.entries.filter { it in permissions }.joinToString(",") { it.storageValue },
         iconSide.storageValue,
         dotScope.storageValue,
+        mode.storageValue,
         dismissDelayMs.toString(),
     ).joinToString("|")
 
@@ -78,12 +93,10 @@ internal data class PrivacyIslandOptions(
         val DISMISS_DELAYS = listOf(-1, 0, 2000)
 
         const val ENABLED_KEY = "pref_keep_island_privacy_hint"
-        /** 全局开关：开着走本 fork 的「不依赖常驻岛」逻辑，关着回到原版。 */
-        const val ENHANCED_KEY = "pref_keep_island_privacy_enhanced"
         const val KEY = "pref_keep_island_privacy_options"
 
         fun decode(raw: String): PrivacyIslandOptions {
-            val values = raw.split('|', limit = 7)
+            val values = raw.split('|', limit = 8)
             fun side(index: Int, fallback: PrivacyIslandSide): PrivacyIslandSide =
                 PrivacyIslandSide.entries.firstOrNull { it.storageValue == values.getOrNull(index) }
                     ?: fallback
@@ -99,8 +112,10 @@ internal data class PrivacyIslandOptions(
                     .ifEmpty { PrivacyPermission.entries.toSet() },
                 iconSide = side(4, PrivacyIslandSide.LEFT),
                 dotScope = PrivacyDotScope.entries.firstOrNull { it.storageValue == values.getOrNull(5) }
-                    ?: PrivacyDotScope.KEEP_ISLAND,
-                dismissDelayMs = values.getOrNull(6)?.toIntOrNull()?.takeIf { it in DISMISS_DELAYS } ?: -1,
+                    ?: PrivacyDotScope.PRIMARY_ISLAND,
+                mode = PrivacyIslandMode.entries.firstOrNull { it.storageValue == values.getOrNull(6) }
+                    ?: PrivacyIslandMode.ATTACHED,
+                dismissDelayMs = values.getOrNull(7)?.toIntOrNull()?.takeIf { it in DISMISS_DELAYS } ?: -1,
             )
         }
     }
