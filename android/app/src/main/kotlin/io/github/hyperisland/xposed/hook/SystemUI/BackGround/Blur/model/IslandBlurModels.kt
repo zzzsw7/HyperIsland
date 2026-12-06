@@ -43,6 +43,7 @@ internal data class MaterialConfig(
     val dispersion: Int,
     val blendColor: Int,
     val highlight: Boolean,
+    val depthEffect: Int = 100,
 ) {
     val isCustom get() = type != MaterialType.DEFAULT
 
@@ -79,6 +80,8 @@ internal data class MaterialConfigs(
     val expand: MaterialConfig,
 ) {
     val anyCustom get() = small.isCustom || big.isCustom || expand.isCustom
+    val anySoftGlass = small.type == MaterialType.SOFT ||
+        big.type == MaterialType.SOFT || expand.type == MaterialType.SOFT
 
     fun forType(type: IslandType): MaterialConfig = when (type) {
         IslandType.SMALL -> small

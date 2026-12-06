@@ -1,7 +1,6 @@
 package io.github.hyperisland.compose.page.settings.appearance
 
 import androidx.annotation.StringRes
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -15,7 +14,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import io.github.hyperisland.R
 import io.github.hyperisland.compose.component.AppCard
@@ -30,7 +28,7 @@ import io.github.hyperisland.utils.IslandBehaviorConfig
  * 「外观 → 其他 → 更多界面修改」。
  *
  * 收纳不属于尺寸 / 背景 / 文字 / 图标 / 描边 / 动画的零散界面改动。
- * 通知小白条分两套互不相干的实现；底部的「岛行为」管理单岛调度：
+ * 通知小白条分两套互不相干的实现；底部的「岛行为」管理超级岛样式：
  * - 焦点通知：岛内展开态，`DynamicIslandBaseContentView.updateMiniBar()`；
  * - 普通通知：通知栏 / 悬浮通知行，`ExpandableNotificationRowInjector.updateMiniWindowBar()`。
  */
@@ -64,8 +62,6 @@ internal fun AppearanceMoreUiPage(prefs: FlutterPrefsRepository, onBack: () -> U
 
 @Composable
 private fun IslandBehaviorSection(prefs: FlutterPrefsRepository) {
-    val context = LocalContext.current
-    val restartMessage = stringResource(R.string.restart_scope_app)
     val style = rememberStringPreference(prefs, IslandBehaviorConfig.STYLE_KEY, IslandBehaviorConfig.DEFAULT)
     val color = rememberStringPreference(prefs, IslandBehaviorConfig.COLOR_KEY, IslandBehaviorConfig.FOLLOW_ISLAND)
     Column {
@@ -75,14 +71,18 @@ private fun IslandBehaviorSection(prefs: FlutterPrefsRepository) {
                 title = stringResource(R.string.island_behavior_title),
                 summary = null,
                 icon = null,
-                items = listOf(stringResource(R.string.default_option), stringResource(R.string.island_behavior_single)),
+                items = listOf(
+                    stringResource(R.string.default_option),
+                    stringResource(R.string.island_behavior_single),
+                    stringResource(R.string.island_behavior_three),
+                ),
                 selectedIndex = IslandBehaviorConfig.styles.indexOf(IslandBehaviorConfig.style(style.value)).coerceAtLeast(0),
             ) { index ->
                 val next = IslandBehaviorConfig.styles[index]
-                if (next != IslandBehaviorConfig.style(style.value)) {
+                val previous = IslandBehaviorConfig.style(style.value)
+                if (next != previous) {
                     prefs.setIslandBehaviorStyle(next)
                     style.value = next
-                    Toast.makeText(context, restartMessage, Toast.LENGTH_SHORT).show()
                 }
             }
             AnimatedVisibility(

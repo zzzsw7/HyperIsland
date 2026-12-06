@@ -886,12 +886,17 @@
     <string name="material_highlight_glass">高光玻璃</string>
     <string name="liquid_glass">液态玻璃</string>
     <string name="material_soft_glass">柔光玻璃</string>
+    <string name="material_sync_hyperlight">同步 HyperLight 配置</string>
+    <string name="material_sync_hyperlight_summary">实时跟随 HyperLight 的柔光参数配置，若获取失败则回退下方配置</string>
+    <string name="material_sync_hyperlight_missing">请检查是否安装 HyperLight</string>
+    <string name="material_sync_hyperlight_version">需要 HyperLight 版本 ≥ 1.2.5</string>
     <string name="material_following_type">玻璃类型：%1$s</string>
     <string name="material_blur_section">模糊</string>
     <string name="material_blur">模糊强度</string>
     <string name="glass_customize">玻璃效果自定义</string>
     <string name="glass_edge_width">边缘宽度</string>
     <string name="glass_refraction">折射强度</string>
+    <string name="glass_depth_effect">深度效果</string>
     <string name="glass_highlight">高光强度</string>
     <string name="glass_shadow">背光暗边强度</string>
     <string name="glass_light_direction">光源方向</string>
@@ -1044,6 +1049,7 @@
     <string name="island_behavior_section">岛行为</string>
     <string name="island_behavior_title">超级岛行为</string>
     <string name="island_behavior_single">单岛样式</string>
+    <string name="island_behavior_three">三岛样式</string>
     <string name="island_indicator_color">指示器颜色</string>
     <string name="island_indicator_gap">指示器间隙</string>
     <string name="island_indicator_angle">指示器角度</string>
@@ -1479,4 +1485,8 @@
     <string name="pet_motion_direction">方向张望</string>
     <string name="pet_model_import_folder">从文件夹导入</string>
     <string name="pet_model_invalid_folder">导入失败，请选择包含 pet.json 和精灵图的宠物文件夹</string>
+    <string name="ext_status_bar_scroll_to_top">状态栏点击回到顶部行为</string>
+    <string name="ext_status_bar_scroll_double_tap">双击</string>
+    <string name="ext_status_bar_scroll_disabled">禁用</string>
+    <string name="ext_status_bar_scroll_long_press">长按</string>
 </resources>

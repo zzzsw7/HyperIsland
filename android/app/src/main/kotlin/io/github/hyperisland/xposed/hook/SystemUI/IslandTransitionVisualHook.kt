@@ -221,6 +221,8 @@ object IslandTransitionVisualHook : BaseHook() {
     }
 
     private fun ownsSoftGlass(view: View): Boolean {
+        // A View can still own SOFT while a configuration change is clearing its material.
+        if (!IslandBlurRuntime.configStore.anySoftGlass && !SoftGlassController.isManaged(view)) return false
         // OS3 uses the Gaussian fallback for the same SOFT config. Its self-blur animation is
         // stock behavior and must not be affected by the OS4 Bionics-only source interception.
         if (!SoftGlassController.isSystemBionicsActive(view)) return false
@@ -326,6 +328,15 @@ object IslandTransitionVisualHook : BaseHook() {
 
     private fun refreshFakeView(fakeView: Any) {
         refreshFakeView(fakeView, fakeAccess(fakeView.javaClass))
+    }
+
+    internal fun refreshThreeIslandSoftGlass(fake: View) {
+        if (fake.javaClass !in hookedFakeClasses || !fake.isShown) return
+        val access = fakeAccess(fake.javaClass)
+        val type = renderedFakeType(fake, access) ?: return
+        if (!IslandBlurRuntime.transitionBlurController.isSoftGlass(type)) return
+        refreshFakeView(fake, access)
+        access.viewFor(fake, type)?.invalidateOutline()
     }
 
     private fun fakeAccess(clazz: Class<*>) = FakeViewAccess(

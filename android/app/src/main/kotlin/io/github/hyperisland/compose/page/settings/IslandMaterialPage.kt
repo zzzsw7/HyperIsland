@@ -3,6 +3,8 @@ package io.github.hyperisland.compose.page.settings
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +17,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -59,6 +62,7 @@ import io.github.hyperisland.compose.data.IslandMaterialType
 import io.github.hyperisland.compose.service.IslandMaterialService
 import io.github.hyperisland.compose.service.TestNotificationService
 import io.github.hyperisland.utils.HyperOsVersionUtil
+import io.github.hyperisland.utils.HyperLightCompatibility
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.DropdownEntry
@@ -92,6 +96,17 @@ internal fun IslandMaterialPage(
     val service = remember(prefs, context) { IslandMaterialService(prefs, context) }
     val hyperOsMajor = remember { HyperOsVersionUtil.getMajorVersion() }
     var settings by remember { mutableStateOf(service.load()) }
+    var hyperLightCompatibility by remember(context) { mutableStateOf(HyperLightCompatibility.check(context)) }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                hyperLightCompatibility = HyperLightCompatibility.check(context)
+            }
+        }
+        context.registerReceiver(receiver, HyperLightCompatibility.packageChanges(), Context.RECEIVER_NOT_EXPORTED)
+        hyperLightCompatibility = HyperLightCompatibility.check(context)
+        onDispose { context.unregisterReceiver(receiver) }
+    }
     LaunchedEffect(hyperOsMajor) {
         if (hyperOsMajor == 3 && settings.containsSoftGlass()) {
             settings = service.clearUnsupportedSoftGlass(settings)
@@ -246,6 +261,7 @@ internal fun IslandMaterialPage(
                         state = state,
                         settings = settings,
                         hyperOsMajor = hyperOsMajor,
+                        hyperLightCompatibility = hyperLightCompatibility,
                         topPadding = padding.calculateTopPadding(),
                         scrollBehavior = scrollBehaviors[page],
                         onFollowChange = { setFollow(state, it) },
@@ -340,6 +356,7 @@ private fun MaterialStateContent(
     state: IslandMaterialState,
     settings: IslandMaterialSettings,
     hyperOsMajor: Int,
+    hyperLightCompatibility: HyperLightCompatibility,
     topPadding: androidx.compose.ui.unit.Dp,
     scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior,
     onFollowChange: (Boolean) -> Unit,
@@ -411,6 +428,21 @@ private fun MaterialStateContent(
                         items = types.map { materialTypeLabel(it) },
                         selectedIndex = types.indexOf(effective.type).coerceAtLeast(0),
                     ) { index -> onTypeChange(types[index]) }
+                    if (config.type == IslandMaterialType.SoftGlass) {
+                        val canSync = hyperLightCompatibility == HyperLightCompatibility.Supported
+                        val summary = when (hyperLightCompatibility) {
+                            HyperLightCompatibility.Missing -> R.string.material_sync_hyperlight_missing
+                            HyperLightCompatibility.Unsupported -> R.string.material_sync_hyperlight_version
+                            HyperLightCompatibility.Supported -> R.string.material_sync_hyperlight_summary
+                        }
+                        PreferenceSwitch(
+                            title = stringResource(R.string.material_sync_hyperlight),
+                            summary = stringResource(summary),
+                            icon = null,
+                            checked = canSync && config.syncHyperLight,
+                            enabled = canSync,
+                        ) { onConfigChange(config.copy(syncHyperLight = it)) }
+                    }
                 }
             }
         }
@@ -432,6 +464,14 @@ private fun MaterialStateContent(
                     AppCard(modifier = Modifier.fillMaxWidth()) {
                         IntegerMaterialSlider(stringResource(R.string.glass_edge_width), config.edgeThickness, 4..40, DEFAULT_MATERIAL.edgeThickness) { onConfigChange(config.copy(edgeThickness = it)) }
                         IntegerMaterialSlider(stringResource(R.string.glass_refraction), config.refraction, 0..40, DEFAULT_MATERIAL.refraction) { onConfigChange(config.copy(refraction = it)) }
+                        if (config.type == IslandMaterialType.LiquidGlass) {
+                            IntegerMaterialSlider(
+                                title = stringResource(R.string.glass_depth_effect),
+                                value = config.depthEffect,
+                                range = 0..300,
+                                defaultValue = DEFAULT_MATERIAL.depthEffect,
+                            ) { onConfigChange(config.copy(depthEffect = it)) }
+                        }
                         IntegerMaterialSlider(stringResource(R.string.glass_highlight), config.reflectionStrength, 0..100, DEFAULT_MATERIAL.reflectionStrength) { onConfigChange(config.copy(reflectionStrength = it)) }
                         IntegerMaterialSlider(stringResource(R.string.glass_shadow), config.darker, 0..100, DEFAULT_MATERIAL.darker) { onConfigChange(config.copy(darker = it)) }
                         IntegerMaterialSlider(stringResource(R.string.glass_light_direction), config.lightDirection, 0..359, DEFAULT_MATERIAL.lightDirection) { onConfigChange(config.copy(lightDirection = it)) }

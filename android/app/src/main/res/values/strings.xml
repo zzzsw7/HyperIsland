@@ -880,12 +880,17 @@
     <string name="material_highlight_glass">Highlight glass</string>
     <string name="liquid_glass">Liquid glass</string>
     <string name="material_soft_glass">Soft glass</string>
+    <string name="material_sync_hyperlight">Sync HyperLight settings</string>
+    <string name="material_sync_hyperlight_summary">Follow HyperLight’s soft-glass settings in real time. Use the settings below if they can’t be retrieved.</string>
+    <string name="material_sync_hyperlight_missing">Check whether HyperLight is installed</string>
+    <string name="material_sync_hyperlight_version">Requires HyperLight 1.2.5 or later</string>
     <string name="material_following_type">Glass type: %1$s</string>
     <string name="material_blur_section">Blur</string>
     <string name="material_blur">Blur strength</string>
     <string name="glass_customize">Customize glass effect</string>
     <string name="glass_edge_width">Edge width</string>
     <string name="glass_refraction">Refraction strength</string>
+    <string name="glass_depth_effect">Depth effect</string>
     <string name="glass_highlight">Highlight strength</string>
     <string name="glass_shadow">Backlight shadow strength</string>
     <string name="glass_light_direction">Light direction</string>
@@ -1038,6 +1043,7 @@
     <string name="island_behavior_section">Island behavior</string>
     <string name="island_behavior_title">Dynamic Island behavior</string>
     <string name="island_behavior_single">Single island</string>
+    <string name="island_behavior_three">Three islands</string>
     <string name="island_indicator_color">Indicator color</string>
     <string name="island_indicator_gap">Indicator gap</string>
     <string name="island_indicator_angle">Indicator angle</string>
@@ -1473,4 +1479,8 @@
     <string name="pet_motion_direction">Directional look</string>
     <string name="pet_model_import_folder">Import from folder</string>
     <string name="pet_model_invalid_folder">Import failed. Select the pet folder containing pet.json and its spritesheet</string>
+    <string name="ext_status_bar_scroll_to_top">Status bar scroll-to-top behavior</string>
+    <string name="ext_status_bar_scroll_double_tap">Double tap</string>
+    <string name="ext_status_bar_scroll_disabled">Disabled</string>
+    <string name="ext_status_bar_scroll_long_press">Long press</string>
 </resources>
