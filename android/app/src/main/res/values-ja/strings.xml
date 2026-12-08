@@ -262,6 +262,9 @@
     <string name="keep_island_auto_hide_summary">通知が来た時に空白アイランドを自動的に隠し、通知が消えた後に自動的に復元</string>
     <string name="keep_island_hide_landscape">横画面で非表示</string>
     <string name="keep_island_hide_landscape_summary">横画面では常時アイランドを隠し、縦画面に戻り通知がない時に復元します</string>
+    <string name="keep_island_fixed_width_enabled">常時アイランドの幅を上書き</string>
+    <string name="keep_island_fixed_width">固定幅</string>
+    <string name="pet_display_fixed_width_enabled">独立アイランドの幅を上書き</string>
     <string name="keep_island_highlight_color_summary">常時アイランドのハイライトテキストカラーをカスタマイズ</string>
     <string name="keep_island_text_highlight">テキストのハイライト</string>
     <string name="keep_island_highlight_left">左</string>
@@ -1216,6 +1219,8 @@
     <string name="debug_burn_in_direction_down">下</string>
     <string name="material_media_section">メディアカード</string>
     <string name="material_media_background_override">メディアカードの背景を上書き</string>
+    <string name="ext_system_ui_effect_level">エフェクトレベル</string>
+    <string name="ext_system_ui_effect_level_summary">発光エフェクトが動作しない場合は、レベルを変更してみてください。</string>
     <string name="ext_status_bar_scroll_to_top">ステータスバーから先頭に戻る操作</string>
     <string name="ext_status_bar_scroll_double_tap">ダブルタップ</string>
     <string name="ext_status_bar_scroll_disabled">無効</string>

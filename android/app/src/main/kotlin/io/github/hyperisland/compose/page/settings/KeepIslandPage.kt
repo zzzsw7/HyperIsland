@@ -54,6 +54,8 @@ import io.github.hyperisland.R
 import io.github.hyperisland.compose.component.AppCard
 import io.github.hyperisland.compose.component.ColorPaletteDialog
 import io.github.hyperisland.compose.component.DetailPage
+import io.github.hyperisland.compose.component.FixedIslandWidthPreference
+import io.github.hyperisland.compose.component.IslandSettingsVisibility
 import io.github.hyperisland.compose.component.PageTabRow
 import io.github.hyperisland.compose.component.PreferenceDropdown
 import io.github.hyperisland.compose.component.PreferenceSwitch
@@ -72,6 +74,7 @@ import io.github.hyperisland.compose.data.KeepIslandProfile
 import io.github.hyperisland.compose.data.KeepIslandScene
 import io.github.hyperisland.compose.data.KeepIslandSettings
 import io.github.hyperisland.compose.service.KeepIslandService
+import io.github.hyperisland.utils.IslandWidthTarget
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -108,12 +111,12 @@ internal fun KeepIslandPage(
     var showColor by remember { mutableStateOf(false) }
     var selectedScene by remember { mutableStateOf(KeepIslandScene.Default) }
 
-    fun update(next: KeepIslandSettings) {
+    fun update(next: KeepIslandSettings, refreshNotification: Boolean = true) {
         val previous = settings
         if (previous == next) return
         settings = next
         prefs.setKeepIslandSettings(previous, next)
-        KeepIslandService.refresh(context)
+        if (refreshNotification) KeepIslandService.refresh(context)
     }
 
     fun updateProfile(transform: (KeepIslandProfile) -> KeepIslandProfile) {
@@ -240,6 +243,15 @@ internal fun KeepIslandPage(
                         enabled = settings.masterEnabled,
                     ) { update(settings.copy(hideLandscape = it)) }
                 }
+                FixedIslandWidthPreference(
+                    title = R.string.keep_island_fixed_width_enabled,
+                    target = IslandWidthTarget.KEEP,
+                    checked = settings.fixedWidthEnabled,
+                    widthDp = settings.fixedWidthDp,
+                    enabled = settings.masterEnabled,
+                    onCheckedChange = { update(settings.copy(fixedWidthEnabled = it)) },
+                    onWidthChange = { update(settings.copy(fixedWidthDp = it), refreshNotification = false) },
+                )
             }
         }
         item {
@@ -265,7 +277,7 @@ internal fun KeepIslandPage(
                     scene = scene,
                     settings = settings,
                     prefs = prefs,
-                    update = ::update,
+                    update = { update(it) },
                     onEditLeft = { activeEditor = KeepIslandEditor.Left },
                     onEditRight = { activeEditor = KeepIslandEditor.Right },
                     onEditNotificationTitle = { activeEditor = KeepIslandEditor.NotificationTitle },
@@ -451,23 +463,7 @@ private fun KeepIslandSceneContent(
                     checked = profile.islandEnabled,
                     enabled = sceneControlsEnabled,
                 ) { checked -> updateProfile { it.copy(islandEnabled = checked) } }
-                AnimatedVisibility(
-                    visible = profile.islandEnabled,
-                    enter = expandVertically(
-                        animationSpec = tween(LAYER_ENTER_DURATION, easing = FastOutSlowInEasing),
-                        expandFrom = Alignment.Top,
-                    ) + slideInVertically(
-                        animationSpec = tween(LAYER_ENTER_DURATION, easing = FastOutSlowInEasing),
-                        initialOffsetY = { -it / 4 },
-                    ) + fadeIn(tween(LAYER_ENTER_DURATION / 2)),
-                    exit = shrinkVertically(
-                        animationSpec = tween(LAYER_EXIT_DURATION, easing = FastOutSlowInEasing),
-                        shrinkTowards = Alignment.Top,
-                    ) + slideOutVertically(
-                        animationSpec = tween(LAYER_EXIT_DURATION, easing = FastOutSlowInEasing),
-                        targetOffsetY = { -it / 4 },
-                    ) + fadeOut(tween(LAYER_EXIT_DURATION / 2)),
-                ) {
+                IslandSettingsVisibility(visible = profile.islandEnabled) {
                     Column(modifier = Modifier.fillMaxWidth()) {
                         ContentAction(
                             title = stringResource(R.string.keep_island_left_content),

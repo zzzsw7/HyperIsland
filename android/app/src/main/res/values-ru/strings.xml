@@ -262,6 +262,9 @@
     <string name="keep_island_auto_hide_summary">Автоматически скрывать пустой остров при поступлении уведомления и восстанавливать при его закрытии</string>
     <string name="keep_island_hide_landscape">Скрывать в альбомной ориентации</string>
     <string name="keep_island_hide_landscape_summary">Скрывать постоянный Остров в альбомной ориентации и восстанавливать в портретной, если нет уведомления</string>
+    <string name="keep_island_fixed_width_enabled">Переопределить ширину постоянного Острова</string>
+    <string name="keep_island_fixed_width">Фиксированная ширина</string>
+    <string name="pet_display_fixed_width_enabled">Переопределить ширину отдельного Острова</string>
     <string name="keep_island_highlight_color_summary">Настроить цвет текста подсветки для режима удержания Острова</string>
     <string name="keep_island_text_highlight">Подсветка текста</string>
     <string name="keep_island_highlight_left">Слева</string>
@@ -1216,6 +1219,8 @@
     <string name="debug_burn_in_direction_down">вниз</string>
     <string name="material_media_section">Карточка медиа</string>
     <string name="material_media_background_override">Переопределять фон карточки медиа</string>
+    <string name="ext_system_ui_effect_level">Уровень эффектов</string>
+    <string name="ext_system_ui_effect_level_summary">Если свечение не работает, попробуйте изменить уровень.</string>
     <string name="ext_status_bar_scroll_to_top">Прокрутка вверх через строку состояния</string>
     <string name="ext_status_bar_scroll_double_tap">Двойное нажатие</string>
     <string name="ext_status_bar_scroll_disabled">Отключено</string>

@@ -2,6 +2,7 @@ package io.github.hyperisland.compose.data
 
 import androidx.annotation.StringRes
 import io.github.hyperisland.R
+import io.github.hyperisland.data.SystemUiEffectLevel
 import io.github.hyperisland.pet.CatDenSettings
 import io.github.hyperisland.utils.PrivacyIslandOptions
 import io.github.hyperisland.xposed.hook.SystemUI.extensions.StatusBarScrollToTopHook.StatusBarScrollToTopMode
@@ -278,6 +279,8 @@ internal val ConfigSectionGroups: List<ConfigSection> = listOf(
             CatDenSettings.QUIET,
             CatDenSettings.DISPLAY_MODE,
             CatDenSettings.EXPANDABLE,
+            CatDenSettings.FIXED_WIDTH_ENABLED,
+            CatDenSettings.FIXED_WIDTH,
             CatDenSettings.SHOW_IN_BOTTOM_BAR,
         ),
     ),
@@ -340,6 +343,11 @@ internal val ConfigSectionGroups: List<ConfigSection> = listOf(
                 titleRes = R.string.system_ui,
                 // 这里按功能拆成独立叶子，应用某个功能预设时不再重置其他扩展功能。
                 children = listOf(
+                    ConfigSection(
+                        id = "ext_system_ui_effect_level",
+                        titleRes = R.string.ext_system_ui_effect_level,
+                        exactKeys = listOf(SystemUiEffectLevel.KEY),
+                    ),
                     ConfigSection(
                         id = "ext_smooth_island",
                         titleRes = R.string.smooth_island,

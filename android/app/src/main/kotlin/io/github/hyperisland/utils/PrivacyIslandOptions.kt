@@ -35,6 +35,20 @@ internal enum class PrivacyDotScope(val storageValue: String) {
     }
 }
 
+internal data class PrivacyDotGeometry(
+    val offsetXDp: Int = 0,
+    val offsetYDp: Int = 0,
+    val sizePercent: Int = DEFAULT_SIZE,
+) {
+    companion object {
+        val HORIZONTAL_OFFSET_RANGE = -10..10
+        val VERTICAL_OFFSET_RANGE = -6..6
+        val SIZE_RANGE = 30..150
+        const val DEFAULT_SIZE = 100
+        val DEFAULT = PrivacyDotGeometry()
+    }
+}
+
 internal data class PrivacyIslandOptions(
     val permissionNameSide: PrivacyIslandSide = PrivacyIslandSide.HIDDEN,
     val applicationNameSide: PrivacyIslandSide = PrivacyIslandSide.RIGHT,
@@ -43,12 +57,18 @@ internal data class PrivacyIslandOptions(
     val iconSide: PrivacyIslandSide = PrivacyIslandSide.LEFT,
     val dotScope: PrivacyDotScope = PrivacyDotScope.PRIMARY_ISLAND,
     val mode: PrivacyIslandMode = PrivacyIslandMode.ATTACHED,
+    val autoYield: Boolean = false,
+    val dotGeometry: PrivacyDotGeometry = PrivacyDotGeometry.DEFAULT,
     /**
      * 显示时长：-1 = 默认（原版：2 秒后收成圆点，访问结束后再留 5 秒），
      * 0 = 访问结束后消失，2000 = 弹出后两秒就整条消失。
+     * 编码第 10 段；第 8、9 段让给上游的 autoYield / dotGeometry。
      */
     val dismissDelayMs: Int = -1,
 ) {
+    val autoYieldEnabled: Boolean
+        get() = mode == PrivacyIslandMode.INDEPENDENT && autoYield
+
     fun movePermissionName(side: PrivacyIslandSide): PrivacyIslandOptions = copy(
         permissionNameSide = side,
         applicationNameSide = if (side != PrivacyIslandSide.HIDDEN && side == applicationNameSide) {
@@ -78,16 +98,19 @@ internal data class PrivacyIslandOptions(
     fun needsKeepIsland(keepIslandEnabled: Boolean): Boolean =
         mode == PrivacyIslandMode.ATTACHED && dotScope == PrivacyDotScope.PRIMARY_ISLAND && !keepIslandEnabled
 
-    fun encode(): String = listOf(
-        permissionNameSide.storageValue,
-        applicationNameSide.storageValue,
-        dotSide.storageValue,
-        PrivacyPermission.entries.filter { it in permissions }.joinToString(",") { it.storageValue },
-        iconSide.storageValue,
-        dotScope.storageValue,
-        mode.storageValue,
-        dismissDelayMs.toString(),
-    ).joinToString("|")
+    fun encode(): String = buildList {
+        add(permissionNameSide.storageValue)
+        add(applicationNameSide.storageValue)
+        add(dotSide.storageValue)
+        add(PrivacyPermission.entries.filter { it in permissions }.joinToString(",") { it.storageValue })
+        add(iconSide.storageValue)
+        add(dotScope.storageValue)
+        add(mode.storageValue)
+        // 第 8、9 段与上游同义（上游按需追加，这里固定写，第 10 段才有固定位置）。
+        add(autoYield.toString())
+        add(listOf(dotGeometry.offsetXDp, dotGeometry.offsetYDp, dotGeometry.sizePercent).joinToString(","))
+        add(dismissDelayMs.toString())
+    }.joinToString("|")
 
     companion object {
         val DISMISS_DELAYS = listOf(-1, 0, 2000)
@@ -98,13 +121,14 @@ internal data class PrivacyIslandOptions(
         const val KEY = "pref_keep_island_privacy_options"
 
         fun decode(raw: String): PrivacyIslandOptions {
-            val values = raw.split('|', limit = 8)
+            val values = raw.split('|', limit = 10)
             fun side(index: Int, fallback: PrivacyIslandSide): PrivacyIslandSide =
                 PrivacyIslandSide.entries.firstOrNull { it.storageValue == values.getOrNull(index) }
                     ?: fallback
             val application = side(1, PrivacyIslandSide.RIGHT)
             val permission = side(0, PrivacyIslandSide.HIDDEN)
             val selected = values.getOrElse(3) { "" }.split(',')
+            val geometry = values.getOrNull(8)?.split(',')
             return PrivacyIslandOptions(
                 permissionNameSide = if (permission == application) PrivacyIslandSide.HIDDEN else permission,
                 applicationNameSide = application,
@@ -117,7 +141,19 @@ internal data class PrivacyIslandOptions(
                     ?: PrivacyDotScope.PRIMARY_ISLAND,
                 mode = PrivacyIslandMode.entries.firstOrNull { it.storageValue == values.getOrNull(6) }
                     ?: PrivacyIslandMode.ATTACHED,
-                dismissDelayMs = values.getOrNull(7)?.toIntOrNull()?.takeIf { it in DISMISS_DELAYS } ?: -1,
+                autoYield = values.getOrNull(7) == "true",
+                dotGeometry = PrivacyDotGeometry(
+                    offsetXDp = geometry?.getOrNull(0)?.toIntOrNull()
+                        ?.coerceIn(PrivacyDotGeometry.HORIZONTAL_OFFSET_RANGE) ?: 0,
+                    offsetYDp = geometry?.getOrNull(1)?.toIntOrNull()
+                        ?.coerceIn(PrivacyDotGeometry.VERTICAL_OFFSET_RANGE) ?: 0,
+                    sizePercent = geometry?.getOrNull(2)?.toIntOrNull()?.coerceIn(PrivacyDotGeometry.SIZE_RANGE)
+                        ?: PrivacyDotGeometry.DEFAULT_SIZE,
+                ),
+                // 新格式在第 10 段；旧 fork 配置把显示时长写在第 8 段（纯数字）。
+                dismissDelayMs = (values.getOrNull(9)?.toIntOrNull()
+                    ?: values.getOrNull(7)?.toIntOrNull())
+                    ?.takeIf { it in DISMISS_DELAYS } ?: -1,
             )
         }
     }
