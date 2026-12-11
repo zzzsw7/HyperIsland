@@ -164,6 +164,10 @@ object KeepIslandHook : BaseHook() {
         refreshKeepContent = { updateKeepIslandContent(it, force = true) },
         reportError = { message -> cachedModule?.let { logError(it, message) } },
         diag = { message -> diag(message) },
+        // 本 fork：常驻岛关着时，隐私访问把岛临时叫出来（`posted` 还没置位也要发）。
+        ensureTemporaryIsland = { context ->
+            if (!posted) postKeepIsland(context, restore = false)
+        },
     )
 
     private val handoff = KeepIslandHandoff(
@@ -218,8 +222,15 @@ object KeepIslandHook : BaseHook() {
 
     /** 只有常驻岛真的在显示时才接管：被真实通知挤掉、横屏隐藏、息屏都直接跳过。 */
     private fun canTakeOverKeepIsland(context: Context): Boolean {
-        if (!posted || !shouldPostKeepNotification()) return false
         if (defaultDisplayState(context) == Display.STATE_OFF) return false
+        // 本 fork「全局隐私岛开关」：开着但常驻岛主开关关时，隐私访问照样接管（临时岛），
+        // 此时 `posted` / `shouldPostKeepNotification` 不能当门槛。
+        if (ConfigManager.getBoolean(PrivacyIslandOptions.ENHANCED_KEY, true) &&
+            !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
+        ) {
+            return true
+        }
+        if (!posted || !shouldPostKeepNotification()) return false
         return shouldEnableIsland(context)
     }
 

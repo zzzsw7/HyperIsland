@@ -32,6 +32,8 @@ internal class KeepIslandPrivacy(
     private val refreshKeepContent: (Context) -> Unit,
     private val reportError: (String) -> Unit,
     private val diag: (() -> String) -> Unit,
+    /** 本 fork：常驻岛关着时，把岛临时发出来（由 KeepIslandHook 注入，幂等）。 */
+    private val ensureTemporaryIsland: (Context) -> Unit = {},
 ) {
     fun allowsKeepHide(key: String): Boolean = !privacyAvoidanceEnabled() || blocksIndependentPrivacyIsland(key)
 
@@ -59,6 +61,19 @@ internal class KeepIslandPrivacy(
     private var privacyWatcherStarted = false
 
     private var privacyEnabled = false
+
+    /**
+     * 「全局隐私岛开关」（本 fork 定制，2026-12-08）：true = 本 fork 的隐私逻辑，
+     * false = 完全走上游原版。合并上游 741780e7 后随 KeepIslandHook 的拆分搬到这里。
+     */
+    private var privacyEnhanced = true
+
+    /** 这次访问是为它临时叫出来的岛（常驻岛关着时，本 fork 定制）。 */
+    private var privacyTemporaryIsland = false
+
+    /** 上游行为：访问结束后岛再留 5 秒；[PrivacyIslandOptions.dismissDelayMs] 覆盖它。 */
+    private var originalDismissRunnable: Runnable? = null
+    private val originalHoldMs = 5_000L
     private var privacyOptions = PrivacyIslandOptions()
     private var privacyYielding = false
     private var observedPrivacyAccess = PrivacyAccessSnapshot()
@@ -113,13 +128,22 @@ internal class KeepIslandPrivacy(
         DynamicIslandVisibilityHook.currentSlotKeys()?.let(::reconcilePrivacyAvoidance)
         val current = privacyTakeover
         if (selectedAccess.categories.isEmpty()) {
-            // Leave a short access visible for the full takeover duration.
-            if (current?.expanded == true) {
+            cancelPrivacyPhase()
+            // 本 fork：「显示时长」覆盖上游的「结束后再留 5 秒」。
+            //   enhanced 关 / 独立岛模式 / dismissDelayMs < 0 ⇒ 走上游原版（留 5 秒）。
+            val original = !privacyEnhanced ||
+                privacyOptions.mode == PrivacyIslandMode.INDEPENDENT ||
+                privacyOptions.dismissDelayMs < 0
+            if (original) {
+                scheduleOriginalDismiss()
+            } else if (current?.expanded == true) {
+                // Leave a short access visible for the full takeover duration.
                 syncPrivacyDot()
             } else if (current != null) {
                 cancelPrivacyTakeover(restore = true, fadeDot = true)
             }
         } else if (started && (privacyOptions.mode == PrivacyIslandMode.INDEPENDENT || canTakeOverKeepIsland(context))) {
+            cancelPrivacyPhase()
             showPrivacyTakeover(context)
         } else {
             renderPrivacyTakeover(context, expanded = current?.expanded == true)
@@ -131,8 +155,12 @@ internal class KeepIslandPrivacy(
 
     fun refreshPrivacyOptions(refreshContent: Boolean) {
         val next = readPrivacyOptions()
+        // 本 fork：「全局隐私岛开关」关着时也允许隐私接管（常驻岛关着就临时叫出来）。
+        privacyEnhanced = ConfigManager.getBoolean(PrivacyIslandOptions.ENHANCED_KEY, true)
         val enabled = ConfigManager.getBoolean(PrivacyIslandOptions.ENABLED_KEY, false) &&
-                !next.needsKeepIsland(ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true))
+                (privacyEnhanced || !next.needsKeepIsland(
+                    ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true),
+                ))
         PrivacyDotOverlay.setGeometry(next.dotGeometry)
         if (next == privacyOptions.copy(dotGeometry = next.dotGeometry) && enabled == privacyEnabled) {
             privacyOptions = next
@@ -190,16 +218,49 @@ internal class KeepIslandPrivacy(
     }
 
     private fun showPrivacyTakeover(context: Context) {
+        // 本 fork：常驻岛主开关关着时，隐私访问照样把岛临时叫出来。
+        // `ensureTemporaryIsland` 由 KeepIslandHook 注入（它才知道 posted / postKeepIsland）。
+        val temporary = privacyEnhanced &&
+            privacyOptions.mode == PrivacyIslandMode.ATTACHED &&
+            !ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true)
+        if (temporary) privacyTemporaryIsland = true
         renderPrivacyTakeover(context, expanded = true)
         if (privacyTakeover?.expanded == true) schedulePrivacyDotPhase()
+        // 先把 takeover 状态写好再发，岛出来第一帧就是隐私内容。
+        if (temporary) ensureTemporaryIsland(context)
     }
 
     private fun schedulePrivacyDotPhase() {
         cancelPrivacyPhase()
+        if (privacyOptions.mode == PrivacyIslandMode.INDEPENDENT) {
+            // 独立岛不收缩，交给 2 秒阶段处理（结束时由 handlePrivacyAccessChanged 收尾）。
+            val runnable = Runnable {
+                privacyPhaseRunnable = null
+                val ctx = contextProvider() ?: return@Runnable
+                if (privacyAccess.categories.isEmpty()) {
+                    cancelPrivacyTakeover(restore = true)
+                } else {
+                    renderPrivacyTakeover(ctx, expanded = false)
+                }
+            }
+            privacyPhaseRunnable = runnable
+            mainHandler.postDelayed(runnable, PRIVACY_TAKEOVER_MS)
+            return
+        }
+        // 本 fork 的「显示时长」：0 = 访问结束后才消失（这里不排阶段）。
+        val mode = privacyOptions.dismissDelayMs
+        if (mode == 0) return
         val runnable = Runnable {
             privacyPhaseRunnable = null
             val ctx = contextProvider() ?: return@Runnable
             if (privacyAccess.categories.isEmpty()) {
+                cancelPrivacyTakeover(restore = true)
+                return@Runnable
+            }
+            // 弹出后两秒消失；或原版要收成圆点、但圆点被关掉了 —— 都没有可留的东西。
+            val hideAtOnce = mode >= PRIVACY_TAKEOVER_MS ||
+                privacyOptions.dotScope == PrivacyDotScope.OFF
+            if (hideAtOnce) {
                 cancelPrivacyTakeover(restore = true)
             } else {
                 renderPrivacyTakeover(ctx, expanded = false)
@@ -209,9 +270,33 @@ internal class KeepIslandPrivacy(
         mainHandler.postDelayed(runnable, PRIVACY_TAKEOVER_MS)
     }
 
+    /**
+     * 上游行为：访问结束后再留 5 秒；期间有新访问会被新的一轮取消。
+     * 本 fork 的「显示时长」= 默认值时走这里（与上游一致）。
+     */
+    private fun scheduleOriginalDismiss() {
+        originalDismissRunnable?.let(mainHandler::removeCallbacks)
+        val runnable = Runnable {
+            originalDismissRunnable = null
+            val current = privacyTakeover ?: return@Runnable
+            if (privacyAccess.categories.isNotEmpty()) return@Runnable
+            if (current.expanded) {
+                val ctx = contextProvider() ?: return@Runnable
+                renderPrivacyTakeover(ctx, expanded = false)
+                schedulePrivacyDotPhase()
+            } else {
+                cancelPrivacyTakeover(restore = true, fadeDot = true)
+            }
+        }
+        originalDismissRunnable = runnable
+        mainHandler.postDelayed(runnable, originalHoldMs)
+    }
+
     private fun cancelPrivacyPhase() {
         privacyPhaseRunnable?.let(mainHandler::removeCallbacks)
         privacyPhaseRunnable = null
+        originalDismissRunnable?.let(mainHandler::removeCallbacks)
+        originalDismissRunnable = null
     }
 
     private fun renderPrivacyTakeover(context: Context, expanded: Boolean, refreshContent: Boolean = true) {
