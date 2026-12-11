@@ -29,6 +29,21 @@ jobs:
         with:
           fetch-depth: 0
 
+      # 强制发版开关（2026-12-11 加）：把 ci/FORCE_RELEASE 里的内容当成"这一版必须再发一次"。
+      # 令牌只在**本次提交**里有效 —— 发完之后 workflow 会把它清空并推回，避免每轮都重发。
+      # 用它的原因：fork 侧的改动（比如恢复的调参 UI）不会改变上游 tag，
+      # 靠 tag+sha 去重会永远跳过，而 App token 没有 actions:write 权限、无法手动 dispatch。
+      - name: Read force-release token
+        id: force
+        run: |
+          if [ -f ci/FORCE_RELEASE ]; then
+            TOKEN=$(tr -d ' \n\r\t' < ci/FORCE_RELEASE)
+          else
+            TOKEN=""
+          fi
+          echo "token=$TOKEN" >> "$GITHUB_OUTPUT"
+          echo "force token: [${TOKEN}]"
+
       - name: Find upstream release
         id: upstream
         env:
@@ -52,7 +67,15 @@ jobs:
               SEEN=1
             fi
           fi
-          if [ -z "$TAG" ] || [ "$SEEN" = "1" ]; then
+          # 强制发版令牌存在时不跳过（哪怕上游 tag 已发过）。
+          if [ -n "${{ steps.force.outputs.token }}" ]; then
+            echo "force-release 令牌存在，忽略去重"
+            echo "skip=0" >> "$GITHUB_OUTPUT"
+          elif [ -z "$TAG" ]; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          elif [ "$SEEN" = "1" ]; then
+            echo "skip=1" >> "$GITHUB_OUTPUT"
+          elif gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "skip=1" >> "$GITHUB_OUTPUT"
           else
             echo "skip=0" >> "$GITHUB_OUTPUT"
@@ -90,7 +113,12 @@ jobs:
             git commit --amend --no-edit
           fi
           if [ "$(git rev-parse HEAD)" != "$(git rev-parse "origin/${GITHUB_REF_NAME}")" ]; then
-            git push origin "HEAD:${GITHUB_REF_NAME}"
+            # 令牌是一次性的：清空后随合并结果一起推回，下一轮就不会再强制发版。
+          if [ -f ci/FORCE_RELEASE ]; then
+            : > ci/FORCE_RELEASE
+            git add ci/FORCE_RELEASE
+          fi
+          git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
 
       - name: Set up Java 21
@@ -165,6 +193,7 @@ jobs:
           TAG: ${{ steps.upstream.outputs.tag }}
           USHA: ${{ steps.upstream.outputs.sha }}
           SIGNED: ${{ steps.keystore.outputs.signed }}
+          FORCE_TOKEN: ${{ steps.force.outputs.token }}
         run: |
           # 正文第一行记下上游 tag：下次运行靠这一行判断"这一版发过了没有"。
           {
@@ -174,9 +203,15 @@ jobs:
             echo
             cat upstream-notes.md
           } > notes.md
-          gh release create "$TAG" \
+          # 强制发版时不能复用上游 tag 名（同名 release 已存在），加个 -r<epoch分钟> 后缀。
+          REL_TAG="$TAG"
+          if [ -n "$FORCE_TOKEN" ]; then
+            REL_TAG="${TAG}-r$(( $(date +%s) / 60 ))"
+            echo "force-release：改用 tag $REL_TAG"
+          fi
+          gh release create "$REL_TAG" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "$TAG" \
+            --title "$REL_TAG" \
             --notes-file notes.md \
             "out/HyperIsland-${TAG}.apk"
 
