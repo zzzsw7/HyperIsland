@@ -1,5 +1,6 @@
 package io.github.hyperisland.compose.data
 
+import io.github.hyperisland.data.ConfigStorageSchema
 import android.content.Context
 import android.content.SharedPreferences
 import androidx.annotation.StringRes
@@ -150,7 +151,6 @@ internal object PresetStore {
     private const val HUB_CACHE_MAX = 100
     private const val FLUTTER_PREFS = "FlutterSharedPreferences"
     private const val FLUTTER_PREFIX = "flutter."
-    private const val DOUBLE_PREFIX = "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBEb3VibGUu"
     private val appLabels = LinkedHashMap<String, String>(512, 0.75f, true)
 
     /**
@@ -187,6 +187,7 @@ internal object PresetStore {
         }.getOrDefault(emptyList())
     }
 
+    @Synchronized
     fun saveLocal(context: Context, preset: ConfigPreset) {
         val updated = loadLocal(context).toMutableList()
         updated.removeAll { it.id == preset.id }
@@ -194,6 +195,32 @@ internal object PresetStore {
         persist(context, updated)
     }
 
+    @Synchronized
+    fun updateLocalContent(context: Context, edited: ConfigPreset) {
+        val current = loadLocal(context)
+        val updated = current.map { preset ->
+            if (preset.id == edited.id) preset.copy(sections = edited.sections) else preset
+        }
+        if (updated != current) persist(context, updated)
+    }
+
+    @Synchronized
+    fun updateLocalAfterUpload(context: Context, uploaded: ConfigPreset) {
+        val current = loadLocal(context)
+        val updated = current.map { preset ->
+            if (preset.id == uploaded.id) {
+                preset.copy(
+                    hubId = uploaded.hubId,
+                    hubStatus = uploaded.hubStatus,
+                    hubRejectReason = uploaded.hubRejectReason,
+                    version = uploaded.version,
+                )
+            } else preset
+        }
+        if (updated != current) persist(context, updated)
+    }
+
+    @Synchronized
     fun deleteLocal(context: Context, id: String) {
         persist(context, loadLocal(context).filterNot { it.id == id })
     }
@@ -204,6 +231,7 @@ internal object PresetStore {
      * 不能用 [saveLocal] 代替：那是新建语义，会把条目挪到列表最前，
      * 刷新一次状态列表顺序就变一次。没有实际变化时不写盘。
      */
+    @Synchronized
     fun updateLocalHub(
         context: Context,
         hubId: String,
@@ -237,6 +265,7 @@ internal object PresetStore {
      * 下次点上传走的是新建而不是更新。版本号也一并清掉——它记的是「上传到云端的那一版」，
      * 云端已经没有这条了，留着只会让详情里出现一个没有归属的版本号。
      */
+    @Synchronized
     fun detachLocalHub(context: Context, hubId: String) {
         if (hubId.isBlank()) return
         val list = loadLocal(context)
@@ -315,8 +344,11 @@ internal object PresetStore {
             values.keys().forEach { key ->
                 when (val value = values.opt(key)) {
                     is Boolean -> editor.putBoolean(storageKey(key), value)
-                    is Int, is Long -> editor.putLong(storageKey(key), (value as Number).toLong())
-                    is Double, is Float -> editor.putString(storageKey(key), DOUBLE_PREFIX + (value as Number).toDouble())
+                    is Number -> if (ConfigStorageSchema.isDouble(key, value)) {
+                        editor.putString(storageKey(key), ConfigStorageSchema.encodeDouble(value))
+                    } else {
+                        editor.putLong(storageKey(key), value.toLong())
+                    }
                     is String -> editor.putString(storageKey(key), value)
                 }
             }
@@ -465,6 +497,7 @@ internal object PresetStore {
      * 刻意不按云端版本号淘汰缓存：缓存落后时保留旧正文，由用户在详情里手动点
      * 「更新配置」升级（见 PresetConfigPage 的 `hasUpdate`），而不是点开就被静默替换成新版本。
      */
+    @Synchronized
     fun cachedHubPreset(context: Context, id: String): ConfigPreset? {
         val entries = loadHubCache(context).toMutableList()
         val index = entries.indexOfFirst { it.preset.id == id }
@@ -476,6 +509,7 @@ internal object PresetStore {
     }
 
     /** 缓存云端预设正文，最多保留 [HUB_CACHE_MAX] 份，超出按访问时间淘汰最旧的。 */
+    @Synchronized
     fun cacheHubPreset(context: Context, preset: ConfigPreset) {
         val entries = loadHubCache(context).toMutableList()
         entries.removeAll { it.preset.id == preset.id }
@@ -526,8 +560,8 @@ internal object PresetStore {
         .filterKeys { it.startsWith(FLUTTER_PREFIX) }
         .mapKeys { it.key.removePrefix(FLUTTER_PREFIX) }
 
-    private fun exportValue(value: Any?): Any = if (value is String && value.startsWith(DOUBLE_PREFIX)) {
-        value.removePrefix(DOUBLE_PREFIX).toDoubleOrNull() ?: value
+    private fun exportValue(value: Any?): Any = if (value is String && value.startsWith(ConfigStorageSchema.DOUBLE_PREFIX)) {
+        ConfigStorageSchema.decodeDouble(value) ?: value
     } else {
         value ?: JSONObject.NULL
     }

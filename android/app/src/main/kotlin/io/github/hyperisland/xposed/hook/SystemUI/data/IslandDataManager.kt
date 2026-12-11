@@ -19,6 +19,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
@@ -62,7 +63,24 @@ object IslandDataManager {
     @Volatile private var lastNetworkSample: NetworkSample? = null
     @Volatile private var lastWeatherRefreshAt = 0L
     @Volatile private var lastCpuTimes: CpuTimes? = null
-    @Volatile private var notifyScheduled = false
+    private val notifyScheduled = AtomicBoolean()
+    private val pendingSamples = ConcurrentHashMap.newKeySet<String>()
+    private val sampleHandler by lazy {
+        Handler(HandlerThread("HyperIslandMetrics").apply { start() }.looper)
+    }
+    @Volatile private var actualRefreshRate = "0Hz"
+    private var lastActualRefreshRateAt = 0L
+
+    private fun requestSample(key: String, sample: () -> Unit) {
+        if (!pendingSamples.add(key)) return
+        sampleHandler.post {
+            try {
+                runCatching(sample)
+            } finally {
+                pendingSamples.remove(key)
+            }
+        }
+    }
     @Volatile private var weatherRefreshScheduled = false
     private val listeners = ConcurrentHashMap.newKeySet<() -> Unit>()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -76,6 +94,7 @@ object IslandDataManager {
         appContext = ctx
     }
 
+    @Synchronized
     fun cacheBatteryStatus(status: Any?, modes: Set<String>) {
         runCatching {
             if (MODE_LEVEL !in modes) return
@@ -86,6 +105,7 @@ object IslandDataManager {
         }
     }
 
+    @Synchronized
     fun cacheBatteryBundle(bundle: Bundle?, modes: Set<String>) {
         runCatching {
             if (bundle == null) return
@@ -146,7 +166,13 @@ object IslandDataManager {
     fun devicePanelSnapshot(): DevicePanelSnapshot {
         format(MODE_CPU_USAGE)
         format(MODE_MEMORY_USAGE)
-        val info = resolveDeviceInfo()
+        requestSample("deviceInfo") {
+            if (deviceInfo == null) {
+                deviceInfo = resolveDeviceInfo()
+                scheduleNotifyListeners()
+            }
+        }
+        val info = deviceInfo ?: DeviceInfoSnapshot(Build.MANUFACTURER, Build.MODEL, Build.HARDWARE)
         return DevicePanelSnapshot(
             manufacturer = info.manufacturer,
             model = info.model,
@@ -175,71 +201,71 @@ object IslandDataManager {
         return runCatching {
             when (mode) {
                 MODE_POWER -> {
-                    refreshBattery(needCurrent = true, needVoltage = true)
+                    requestSample("batteryPower") { refreshBattery(needCurrent = true, needVoltage = true) }
                     battery.powerWatt()?.let { String.format(Locale.US, "%.1fW", it) }
                 }
                 MODE_VOLTAGE -> {
-                    refreshBattery(needVoltage = true)
+                    requestSample("batteryVoltage") { refreshBattery(needVoltage = true) }
                     battery.voltageMilliVolt?.let { trimNumber(it / 1000.0, 2) + "V" }
                 }
                 MODE_CURRENT -> {
-                    refreshBattery(needCurrent = true)
+                    requestSample("batteryCurrent") { refreshBattery(needCurrent = true) }
                     battery.currentMicroAmp?.let { trimNumber(abs(it) / 1000000.0, 2) + "A" }
                 }
                 MODE_LEVEL -> {
-                    refreshBattery(needBroadcast = true)
+                    requestSample("batteryStatus") { refreshBattery(needBroadcast = true) }
                     battery.levelText?.let { "$it%" }
                 }
                 MODE_TEMPERATURE -> {
-                    refreshBattery(needBroadcast = true)
+                    requestSample("batteryStatus") { refreshBattery(needBroadcast = true) }
                     battery.temperatureCentiCelsius?.let { trimNumber(it / 10.0, 1) + "°C" }
                 }
                 MODE_CPU_USAGE -> {
-                    refreshCpuUsage()
+                    requestSample("CpuUsage", ::refreshCpuUsage)
                     cpu.usagePercent?.let { trimNumber(it, 0) + "%" }
                 }
                 MODE_MEMORY_USAGE -> {
-                    refreshMemory()
+                    requestSample("Memory", ::refreshMemory)
                     memory.usagePercent()?.let { trimNumber(it, 0) + "%" }
                 }
                 MODE_MEMORY_USED -> {
-                    refreshMemory()
+                    requestSample("Memory", ::refreshMemory)
                     memory.usedKb?.let { formatBytesFromKb(it) }
                 }
                 MODE_MEMORY_TOTAL -> {
-                    refreshMemory()
+                    requestSample("Memory", ::refreshMemory)
                     memory.totalKb?.let { formatBytesFromKb(it) }
                 }
                 MODE_CPU_TEMPERATURE -> {
-                    refreshCpuTemperature()
+                    requestSample("CpuTemperature", ::refreshCpuTemperature)
                     cpu.temperatureMilliCelsius?.let { formatTemperatureMilliCelsius(it) }
                 }
                 MODE_GPU_USAGE -> {
-                    refreshGpuUsage()
+                    requestSample("GpuUsage", ::refreshGpuUsage)
                     gpu.usagePercent?.let { trimNumber(it, 0) + "%" }
                 }
                 MODE_GPU_FREQUENCY -> {
-                    refreshGpuFrequency()
+                    requestSample("GpuFrequency", ::refreshGpuFrequency)
                     gpu.frequencyHz?.let { formatFrequencyHz(it) }
                 }
                 MODE_NETWORK_DOWNLOAD -> {
-                    refreshNetwork()
+                    requestSample("Network", ::refreshNetwork)
                     formatBytesPerSecond(network.downloadBytesPerSecond)
                 }
                 MODE_NETWORK_UPLOAD -> {
-                    refreshNetwork()
+                    requestSample("Network", ::refreshNetwork)
                     formatBytesPerSecond(network.uploadBytesPerSecond)
                 }
                 MODE_NETWORK_SPEED -> {
-                    refreshNetwork()
+                    requestSample("Network", ::refreshNetwork)
                     formatBytesPerSecond(network.downloadBytesPerSecond + network.uploadBytesPerSecond)
                 }
                 MODE_NETWORK_RECEIVED -> {
-                    refreshNetwork()
+                    requestSample("Network", ::refreshNetwork)
                     network.receivedBytes?.let(::formatBytes)
                 }
                 MODE_NETWORK_SENT -> {
-                    refreshNetwork()
+                    requestSample("Network", ::refreshNetwork)
                     network.sentBytes?.let(::formatBytes)
                 }
                 else -> null
@@ -287,7 +313,10 @@ object IslandDataManager {
                 "{weather.condition}" -> weather.condition
                 "{weather.temperature}" -> weather.temperature
                 "{display.refreshRate}" -> formatDisplayRefreshRate()
-                "{display.actualRefreshRate}" -> formatActualDisplayRefreshRate()
+                "{display.actualRefreshRate}" -> {
+                    requestSample("display", ::refreshActualDisplayRate)
+                    actualRefreshRate
+                }
                 "{device.manufacturer}" -> resolveDeviceInfo().manufacturer
                 "{device.model}" -> resolveDeviceInfo().model
                 "{device.name}" -> resolveDeviceInfo().displayName
@@ -312,7 +341,17 @@ object IslandDataManager {
         return refreshRate.roundToInt().toString() + "Hz"
     }
 
-    private fun formatActualDisplayRefreshRate(): String {
+    private fun refreshActualDisplayRate() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastActualRefreshRateAt < DATA_REFRESH_INTERVAL_MS) return
+        lastActualRefreshRateAt = now
+        val next = readActualDisplayRefreshRate()
+        if (next == actualRefreshRate) return
+        actualRefreshRate = next
+        scheduleNotifyListeners()
+    }
+
+    private fun readActualDisplayRefreshRate(): String {
         for (file in displayRefreshRateFiles) {
             val raw = readTextFile(file) ?: continue
             val refreshRate = NUMBER_PATTERN.find(raw)?.value?.toDoubleOrNull()
@@ -376,6 +415,7 @@ object IslandDataManager {
         }
     }.getOrNull()
 
+    @Synchronized
     private fun updateBatterySnapshot(intent: Intent) {
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100).takeIf { it > 0 } ?: 100
@@ -407,10 +447,9 @@ object IslandDataManager {
     }
 
     private fun scheduleNotifyListeners() {
-        if (notifyScheduled) return
-        notifyScheduled = true
+        if (!notifyScheduled.compareAndSet(false, true)) return
         mainHandler.postDelayed({
-            notifyScheduled = false
+            notifyScheduled.set(false)
             listeners.forEach { listener -> runCatching { listener() } }
         }, NOTIFY_INTERVAL_MS)
     }
@@ -445,25 +484,27 @@ object IslandDataManager {
         if (refreshCurrent) lastBatteryCurrentRefreshAt = now
         if (refreshVoltage) lastBatteryVoltageRefreshAt = now
 
-        val old = battery
         val sysfs = readSysfsBatterySnapshot(refreshCurrent, refreshVoltage)
         val managerCurrent = if (refreshCurrent && sysfs.currentMicroAmp == null) {
             readBatteryManagerCurrent(context)
         } else {
             null
         }
-        setBattery(
-            old.copy(
-                voltageMilliVolt = sysfs.voltageMilliVolt ?: old.voltageMilliVolt,
-                voltageSource = sysfs.voltageSource ?: old.voltageSource,
-                currentMicroAmp = sysfs.currentMicroAmp ?: managerCurrent ?: old.currentMicroAmp,
-                currentSource = when {
-                    sysfs.currentMicroAmp != null -> sysfs.currentSource
-                    managerCurrent != null -> "BatteryManager"
-                    else -> old.currentSource
-                },
-            ),
-        )
+        synchronized(this) {
+            val old = battery
+            setBattery(
+                old.copy(
+                    voltageMilliVolt = sysfs.voltageMilliVolt ?: old.voltageMilliVolt,
+                    voltageSource = sysfs.voltageSource ?: old.voltageSource,
+                    currentMicroAmp = sysfs.currentMicroAmp ?: managerCurrent ?: old.currentMicroAmp,
+                    currentSource = when {
+                        sysfs.currentMicroAmp != null -> sysfs.currentSource
+                        managerCurrent != null -> "BatteryManager"
+                        else -> old.currentSource
+                    },
+                ),
+            )
+        }
     }
 
     private fun refreshCpuUsage() {
@@ -649,117 +690,6 @@ object IslandDataManager {
         return null
     }
 
-    private fun readSysfsBatterySnapshot(needCurrent: Boolean, needVoltage: Boolean): SysfsBatterySnapshot {
-        var snapshot = SysfsBatterySnapshot()
-        SYSFS_POWER_SUPPLY_NAMES.forEach { name ->
-            val dir = File("/sys/class/power_supply/$name")
-            val fromUevent = readPowerSupplyUevent(
-                dir,
-                name,
-                needCurrent && snapshot.currentMicroAmp == null,
-                needVoltage && snapshot.voltageMilliVolt == null,
-            )
-
-            val current = if (needCurrent && snapshot.currentMicroAmp == null && fromUevent.currentMicroAmp == null) {
-                readLongFile(File(dir, "current_now"))
-                    ?: readLongFile(File(dir, "current_avg"))
-            } else {
-                null
-            }
-            val voltage = if (needVoltage && snapshot.voltageMilliVolt == null && fromUevent.voltageMilliVolt == null) {
-                readLongFile(File(dir, "voltage_now"))
-            } else {
-                null
-            }
-            snapshot = snapshot.copy(
-                currentMicroAmp = snapshot.currentMicroAmp ?: fromUevent.currentMicroAmp ?: current?.toIntOrNull(),
-                currentSource = snapshot.currentSource ?: fromUevent.currentSource ?: current?.let { "$name/current_now" },
-                voltageMilliVolt = snapshot.voltageMilliVolt ?: fromUevent.voltageMilliVolt ?: voltage?.toMilliVoltOrNull(),
-                voltageSource = snapshot.voltageSource ?: fromUevent.voltageSource ?: voltage?.let { "$name/voltage_now" },
-            )
-            if ((!needCurrent || snapshot.currentMicroAmp != null) &&
-                (!needVoltage || snapshot.voltageMilliVolt != null)
-            ) return snapshot
-        }
-        return snapshot
-    }
-
-    private fun readPowerSupplyUevent(
-        dir: File,
-        name: String,
-        needCurrent: Boolean,
-        needVoltage: Boolean,
-    ): SysfsBatterySnapshot {
-        val values = readKeyValueFile(File(dir, "uevent"))
-        val current = if (needCurrent) {
-            values["POWER_SUPPLY_CURRENT_NOW"]
-                ?: values["POWER_SUPPLY_BATT_CURRENT_NOW"]
-                ?: values["POWER_SUPPLY_CURRENT_AVG"]
-                ?: values["POWER_SUPPLY_CONSTANT_CHARGE_CURRENT"]
-        } else {
-            null
-        }
-        val voltage = if (needVoltage) {
-            values["POWER_SUPPLY_VOLTAGE_NOW"]
-                ?: values["POWER_SUPPLY_BATT_VOLTAGE_NOW"]
-        } else {
-            null
-        }
-        return SysfsBatterySnapshot(
-            currentMicroAmp = current?.toIntOrNull(),
-            currentSource = current?.let { "$name/uevent" },
-            voltageMilliVolt = voltage?.toLongOrNull()?.toMilliVoltOrNull(),
-            voltageSource = voltage?.let { "$name/uevent" },
-        )
-    }
-
-    private fun readKeyValueFile(file: File): Map<String, String> = runCatching {
-        if (!file.canRead()) return emptyMap()
-        file.readLines().mapNotNull { line ->
-            val equalIndex = line.indexOf('=')
-            val colonIndex = line.indexOf(':')
-            val index = when {
-                equalIndex > 0 && colonIndex > 0 -> minOf(equalIndex, colonIndex)
-                equalIndex > 0 -> equalIndex
-                colonIndex > 0 -> colonIndex
-                else -> -1
-            }
-            if (index <= 0) null else line.substring(0, index) to line.substring(index + 1)
-        }.toMap()
-    }.getOrDefault(emptyMap())
-
-    private fun readLongFile(file: File): Long? = runCatching {
-        if (!file.canRead()) return null
-        file.readText().trim().toLongOrNull()
-    }.getOrNull()
-
-    private fun readTextFile(file: File): String? = runCatching {
-        if (!file.canRead()) return null
-        file.readText().trim()
-    }.getOrNull()
-
-    private fun readFirstLong(paths: List<String>): Long? {
-        paths.forEach { path ->
-            readLongFile(File(path))?.let { return it }
-        }
-        return null
-    }
-
-    private fun readFirstNumber(paths: List<String>): Double? {
-        paths.forEach { path ->
-            val text = readTextFile(File(path)) ?: return@forEach
-            NUMBER_PATTERN.find(text)?.value?.toDoubleOrNull()?.let { return it }
-        }
-        return null
-    }
-
-    private fun Long.toIntOrNull(): Int? = takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toInt()
-
-    private fun Long.toMilliVoltOrNull(): Int? {
-        if (this <= 0L) return null
-        val milliVolt = if (this > 100000L) this / 1000L else this
-        return milliVolt.toIntOrNull()
-    }
 
     private fun BatterySnapshot.powerWatt(): Double? {
         val voltage = voltageMilliVolt ?: return null
@@ -976,17 +906,6 @@ object IslandDataManager {
         val voltageVolt: Double? = null,
     )
 
-    private data class DeviceInfoSnapshot(
-        val manufacturer: String,
-        val model: String,
-        val chipset: String,
-    ) {
-        val displayName: String
-            get() = listOf(manufacturer, model)
-                .filter { it.isNotBlank() }
-                .distinctBy { it.lowercase(Locale.getDefault()) }
-                .joinToString(" ")
-    }
 
     private data class WeatherSnapshot(
         val location: String = "",
@@ -994,56 +913,6 @@ object IslandDataManager {
         val temperature: String = "",
     )
 
-    private fun resolveDeviceInfo(): DeviceInfoSnapshot {
-        deviceInfo?.let { return it }
-        val manufacturer = Build.MANUFACTURER
-            .trim()
-            .replaceFirstChar { if (it.isLowerCase()) it.titlecase(Locale.getDefault()) else it.toString() }
-            .ifBlank { "Android" }
-        val marketName = readSystemProperty(
-            "ro.product.marketname",
-            "ro.product.vendor.marketname",
-            "ro.product.odm.marketname",
-        )
-        val rawModel = marketName.ifBlank { Build.MODEL.orEmpty().trim() }
-        val model = rawModel
-            .removePrefix(manufacturer)
-            .trim()
-            .ifBlank { rawModel.ifBlank { Build.DEVICE.orEmpty() } }
-        val chipset = readSystemProperty(
-            "ro.soc.model",
-            "ro.board.platform",
-            "ro.hardware",
-        ).ifBlank { Build.HARDWARE.orEmpty() }.ifBlank { "Unknown" }
-        return DeviceInfoSnapshot(manufacturer, model, chipset).also { deviceInfo = it }
-    }
-
-    private fun readSystemProperty(vararg keys: String): String {
-        val systemProperties = runCatching { Class.forName("android.os.SystemProperties") }.getOrNull()
-            ?: return ""
-        val get = runCatching { systemProperties.getMethod("get", String::class.java, String::class.java) }
-            .getOrNull() ?: return ""
-        keys.forEach { key ->
-            val value = runCatching { get.invoke(null, key, "") as? String }
-                .getOrNull()
-                .orEmpty()
-                .trim()
-            if (value.isNotBlank()) return value
-        }
-        return ""
-    }
-
-    private fun formatUptime(elapsedMillis: Long): String {
-        val totalMinutes = elapsedMillis.coerceAtLeast(0L) / 60000L
-        val days = totalMinutes / (24L * 60L)
-        val hours = totalMinutes / 60L % 24L
-        val minutes = totalMinutes % 60L
-        return when {
-            days > 0L -> "${days}d ${hours}h ${minutes}m"
-            hours > 0L -> "${hours}h ${minutes}m"
-            else -> "${minutes}m"
-        }
-    }
 
     private data class CpuTimes(
         val total: Long,
@@ -1056,21 +925,12 @@ object IslandDataManager {
         val elapsedRealtimeMillis: Long,
     )
 
-    private data class SysfsBatterySnapshot(
-        val currentMicroAmp: Int? = null,
-        val currentSource: String? = null,
-        val voltageMilliVolt: Int? = null,
-        val voltageSource: String? = null,
-    )
-
-    private val SYSFS_POWER_SUPPLY_NAMES = listOf("bms", "battery")
     private val WEATHER_URI = Uri.parse("content://weather/weather")
     private const val WEATHER_PLACEHOLDER_PREFIX = "{weather."
     private const val WEATHER_COLUMN_LOCATION = "city_name"
     private const val WEATHER_COLUMN_CONDITION = "description"
     private const val WEATHER_COLUMN_TEMPERATURE = "temperature"
     private val PLACEHOLDER_PATTERN = Regex("\\{[a-zA-Z0-9_.:]+\\}")
-    private val NUMBER_PATTERN = Regex("-?\\d+(?:\\.\\d+)?")
     private val CPU_THERMAL_TYPE_KEYWORDS = listOf("cpu", "soc", "apss", "tsens_tz_sensor")
     private val CPU_THERMAL_FALLBACK_PATHS = listOf(
         "/sys/class/thermal/thermal_zone0/temp",

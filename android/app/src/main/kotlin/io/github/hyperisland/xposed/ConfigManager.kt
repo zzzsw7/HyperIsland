@@ -1,10 +1,12 @@
 package io.github.hyperisland.xposed
 
+import io.github.hyperisland.data.ConfigStorageSchema
 import android.content.SharedPreferences
 import io.github.hyperisland.data.RemotePrefsRouting
 import io.github.libxposed.api.XposedModule
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReferenceArray
 
 /**
  * 基于 RemotePreferences 的配置管理器。RemotePreferences 打开时会初始化整组数据，
@@ -13,19 +15,18 @@ import java.util.concurrent.ConcurrentHashMap
 object ConfigManager {
 
     private const val TAG = "HyperIsland[ConfigManager]"
-    /** Flutter shared_preferences 存储 double 时使用的 Base64 前缀（不需要解码，直接截取）。 */
-    private const val DOUBLE_PREFIX_ENCODED = "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBEb3VibGUu"
 
     @Volatile private var corePrefs: SharedPreferences? = null
     @Volatile private var initialized = false
     @Volatile private var module: XposedModule? = null
 
-    private val shardPrefs = arrayOfNulls<SharedPreferences>(RemotePrefsRouting.SHARD_COUNT)
+    private val shardPrefs = AtomicReferenceArray<SharedPreferences>(RemotePrefsRouting.SHARD_COUNT)
     private val appConfigCache = ConcurrentHashMap<String, CachedAppConfig>()
 
     @Volatile private var appPackagesCache = AppPackagesCache("", emptyList())
 
     private val changeListeners = mutableListOf<() -> Unit>()
+    private val matchingChangeListeners = mutableListOf<Pair<(String) -> Boolean, () -> Unit>>()
     private val keyedChangeListeners = mutableMapOf<String, MutableList<() -> Unit>>()
 
     private val prefsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -47,6 +48,7 @@ object ConfigManager {
             corePrefs = p
             this.module = module
             initialized = true
+            keyedChangeListeners.keys.forEach { prefsForKey(it.removePrefix(RemotePrefsRouting.KEY_PREFIX)) }
             module.log { "$TAG: remote prefs '${RemotePrefsRouting.CORE_NAME}' loaded" }
             notifyListeners()
         } catch (e: UnsupportedOperationException) {
@@ -67,6 +69,13 @@ object ConfigManager {
     @Synchronized
     fun addChangeListener(key: String, listener: () -> Unit) {
         keyedChangeListeners.getOrPut(fk(key), ::mutableListOf).add(listener)
+        prefsForKey(key)
+    }
+
+    /** Observe matching keys in groups already used by the feature. */
+    @Synchronized
+    fun addChangeListenerMatching(matches: (String) -> Boolean, listener: () -> Unit) {
+        matchingChangeListeners += matches to listener
     }
 
     // ── 类型化读取 ──────────────────────────────────────────────────────────────
@@ -85,11 +94,14 @@ object ConfigManager {
 
     fun getString(key: String, default: String = ""): String =
         try {
-            when (val value = appConfigValue(key)) {
+            val value = when (val stored = appConfigValue(key)) {
                 AppConfigMissing -> default
                 null -> prefsForKey(key)?.getString(fk(key), default) ?: default
-                else -> value.toString()
+                else -> stored.toString()
             }
+            if (key.startsWith(ConfigStorageSchema.CHANNEL_TEMPLATE_PREFIX)) {
+                ConfigStorageSchema.channelTemplate(value)
+            } else value
         }
         catch (_: ClassCastException) { default }
 
@@ -117,36 +129,43 @@ object ConfigManager {
      * 格式为 "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBEb3VibGUu" + value。
      * 直接截取前缀后的字符串即可获取实际 double 值。
      */
-    fun getDouble(key: String, default: Double): Double {
-        val raw = try { prefsForKey(key)?.getString(fk(key), null) } catch (_: Throwable) { null }
-            ?: return default
-        return try {
-            if (raw.startsWith(DOUBLE_PREFIX_ENCODED)) {
-                raw.substring(DOUBLE_PREFIX_ENCODED.length).trim().toDoubleOrNull() ?: default
-            } else {
-                raw.toDoubleOrNull() ?: default
+    fun getDouble(key: String, default: Double): Double =
+        numericValue(key)?.toDouble() ?: default
+
+    fun getFloat(key: String, default: Float): Float =
+        numericValue(key)?.toFloat() ?: default
+
+    private fun numericValue(key: String): Number? {
+        val value = appConfigValue(key) ?: try {
+            val prefs = prefsForKey(key)
+            try {
+                prefs?.getString(fk(key), null)
+            } catch (_: ClassCastException) {
+                try {
+                    prefs?.getLong(fk(key), 0L)
+                } catch (_: ClassCastException) {
+                    try {
+                        prefs?.getInt(fk(key), 0)
+                    } catch (_: ClassCastException) {
+                        prefs?.getFloat(fk(key), Float.NaN)
+                    }
+                }
             }
-        } catch (_: Throwable) { default }
+        } catch (_: ClassCastException) {
+            null
+        }
+        return when (value) {
+            is Number -> value
+            is String -> ConfigStorageSchema.decodeDouble(value)
+            else -> null
+        }
     }
 
-    /**
-     * Flutter 的 double 在 Android SharedPreferences 中以 String 存储，
-     * 优先用 getString 读取再转换，若失败再尝试 getFloat。
-     */
-    fun getFloat(key: String, default: Float): Float =
-        try {
-            val prefs = prefsForKey(key)
-            val raw = prefs?.getString(fk(key), null)
-            if (raw != null && raw.startsWith(DOUBLE_PREFIX_ENCODED)) {
-                raw.substring(DOUBLE_PREFIX_ENCODED.length).trim().toFloatOrNull() ?: default
-            } else {
-                raw?.toFloatOrNull() ?: prefs?.getFloat(fk(key), default) ?: default
-            }
-        }
-        catch (_: ClassCastException) { default }
-
-    fun contains(key: String): Boolean =
-        prefsForKey(key)?.contains(fk(key)) ?: false
+    fun contains(key: String): Boolean = when (appConfigValue(key)) {
+        AppConfigMissing -> false
+        null -> prefsForKey(key)?.contains(fk(key)) ?: false
+        else -> true
+    }
 
     fun isDebugLogEnabled(): Boolean = getBoolean("pref_debug_log", false)
 
@@ -176,12 +195,12 @@ object ConfigManager {
     private fun fk(key: String) = "${RemotePrefsRouting.KEY_PREFIX}$key"
 
     private fun appConfigValue(key: String): Any? {
-        parseAppField(key, TOAST_FIELDS)?.let { field ->
+        parseAppField(key, toastFields)?.let { field ->
             val config = appConfigJson(field.pkg) ?: return null
             return config.optJSONObject("toast")?.opt(field.name)?.takeUnless { it == JSONObject.NULL }
                 ?: AppConfigMissing
         }
-        parseAppField(key, NOTIFICATION_FIELDS)?.let { field ->
+        parseAppField(key, notificationFields)?.let { field ->
             val config = appConfigJson(field.pkg) ?: return null
             return config.optJSONObject("notification")?.opt(field.name)?.takeUnless { it == JSONObject.NULL }
                 ?: AppConfigMissing
@@ -223,15 +242,15 @@ object ConfigManager {
         }
     }
 
-    private fun parseAppField(key: String, fields: Map<String, String>): AppField? {
-        for ((prefix, name) in fields.entries.sortedByDescending { it.key.length }) {
+    private fun parseAppField(key: String, fields: List<Pair<String, String>>): AppField? {
+        for ((prefix, name) in fields) {
             if (key.startsWith(prefix)) return AppField(key.removePrefix(prefix), name)
         }
         return null
     }
 
     private fun parseChannelField(key: String): ChannelField? {
-        for ((prefix, name) in CHANNEL_FIELDS.entries.sortedByDescending { it.key.length }) {
+        for ((prefix, name) in channelFields) {
             if (!key.startsWith(prefix)) continue
             val rest = key.removePrefix(prefix)
             val pkg = appPackages().firstOrNull { rest == it || rest.startsWith("${it}_") }
@@ -274,14 +293,14 @@ object ConfigManager {
 
     private fun prefsForKey(key: String): SharedPreferences? {
         val index = RemotePrefsRouting.shardIndexForKey(key) ?: return corePrefs
-        shardPrefs[index]?.let { return it }
+        shardPrefs.get(index)?.let { return it }
         val m = module ?: return null
         return synchronized(this) {
-            shardPrefs[index] ?: try {
+            shardPrefs.get(index) ?: try {
                 val name = RemotePrefsRouting.shardName(index)
                 m.getRemotePreferences(name).also { prefs ->
                     prefs.registerOnSharedPreferenceChangeListener(prefsListener)
-                    shardPrefs[index] = prefs
+                    shardPrefs.set(index, prefs)
                     m.log { "$TAG: remote prefs '$name' loaded" }
                 }
             } catch (e: Throwable) {
@@ -293,7 +312,11 @@ object ConfigManager {
 
     private fun notifyListeners(key: String? = null) {
         val listeners = synchronized(this) {
-            changeListeners + if (key == null) keyedChangeListeners.values.flatten()
+            val rawKey = key?.removePrefix(RemotePrefsRouting.KEY_PREFIX)
+            val matching = matchingChangeListeners.mapNotNull { (matches, listener) ->
+                listener.takeIf { rawKey == null || matches(rawKey) }
+            }
+            changeListeners + matching + if (key == null) keyedChangeListeners.values.flatten()
             else keyedChangeListeners[key].orEmpty()
         }
         listeners.forEach { runCatching { it() } }
@@ -305,71 +328,10 @@ object ConfigManager {
     private data class AppPackagesCache(val raw: String, val packages: List<String>)
     private object AppConfigMissing
 
-    private val TOAST_FIELDS = linkedMapOf(
-        "pref_toast_forward_" to "forward",
-        "pref_toast_block_" to "block",
-        "pref_toast_show_notification_" to "show_notification",
-        "pref_toast_show_island_icon_" to "show_island_icon",
-        "pref_toast_first_float_" to "first_float",
-        "pref_toast_enable_float_" to "enable_float",
-        "pref_toast_preserve_small_icon_" to "preserve_small_icon",
-        "pref_toast_marquee_" to "marquee",
-        "pref_toast_marquee_auto_hide_" to "marquee_auto_hide",
-        "pref_toast_timeout_" to "timeout",
-        "pref_toast_highlight_color_" to "highlight_color",
-        "pref_toast_dynamic_highlight_color_" to "dynamic_highlight_color",
-        "pref_toast_show_left_highlight_" to "show_left_highlight",
-        "pref_toast_show_right_highlight_" to "show_right_highlight",
-        "pref_toast_outer_glow_" to "outer_glow",
-        "pref_toast_out_effect_color_" to "out_effect_color",
-        "pref_toast_island_outer_glow_" to "island_outer_glow",
-        "pref_toast_island_outer_glow_color_" to "island_outer_glow_color",
-        "pref_toast_filter_mode_" to "filter_mode",
-        "pref_toast_filter_whitelist_keywords_" to "whitelist_keywords",
-        "pref_toast_filter_blacklist_keywords_" to "blacklist_keywords"
-    )
+    private val toastFields = sortedFields(ConfigStorageSchema.toastFields)
+    private val notificationFields = sortedFields(ConfigStorageSchema.notificationFields)
+    private val channelFields = sortedFields(ConfigStorageSchema.channelFields)
 
-    private val NOTIFICATION_FIELDS = linkedMapOf(
-        "pref_media_island_enabled_" to "enabled",
-        "pref_media_island_normal_notification_" to "normal_notification",
-        "pref_media_island_show_island_" to "show_island",
-        "pref_media_outer_glow_" to "outer_glow",
-        "pref_media_out_effect_color_" to "out_effect_color",
-        "pref_media_island_outer_glow_" to "island_outer_glow",
-        "pref_media_island_outer_glow_color_" to "island_outer_glow_color"
-    )
-
-    private val CHANNEL_FIELDS = linkedMapOf(
-        "pref_channel_template_" to "template",
-        "pref_channel_renderer_" to "renderer",
-        "pref_channel_icon_" to "icon",
-        "pref_channel_focus_" to "focus",
-        "pref_channel_show_notification_" to "show_notification",
-        "pref_channel_status_bar_icon_" to "status_bar_icon",
-        "pref_channel_show_island_icon_" to "show_island_icon",
-        "pref_channel_first_float_" to "first_float",
-        "pref_channel_enable_float_" to "enable_float",
-        "pref_channel_timeout_" to "timeout",
-        "pref_channel_marquee_" to "marquee",
-        "pref_channel_marquee_auto_hide_" to "marquee_auto_hide",
-        "pref_channel_restore_lockscreen_" to "restore_lockscreen",
-        "pref_channel_highlight_color_" to "highlight_color",
-        "pref_channel_dynamic_highlight_color_" to "dynamic_highlight_color",
-        "pref_channel_show_left_highlight_" to "show_left_highlight",
-        "pref_channel_show_right_highlight_" to "show_right_highlight",
-        "pref_channel_show_left_narrow_font_" to "show_left_narrow_font",
-        "pref_channel_show_right_narrow_font_" to "show_right_narrow_font",
-        "pref_channel_outer_glow_" to "outer_glow",
-        "pref_channel_island_outer_glow_" to "island_outer_glow",
-        "pref_channel_island_outer_glow_color_" to "island_outer_glow_color",
-        "pref_channel_out_effect_color_" to "out_effect_color",
-        "pref_channel_focus_custom_" to "focus_custom",
-        "pref_channel_island_custom_" to "island_custom",
-        "pref_channel_aod_text_" to "aod_text",
-        "pref_channel_aod_custom_" to "aod_custom",
-        "pref_channel_filter_mode_" to "filter_mode",
-        "pref_channel_filter_whitelist_keywords_" to "whitelist_keywords",
-        "pref_channel_filter_blacklist_keywords_" to "blacklist_keywords",
-        "pref_channel_island_enabled_" to "island_enabled"
-    )
+    private fun sortedFields(fields: Map<String, ConfigStorageSchema.LegacyField>): List<Pair<String, String>> =
+        fields.entries.sortedByDescending { it.value.prefix.length }.map { it.value.prefix to it.key }
 }
