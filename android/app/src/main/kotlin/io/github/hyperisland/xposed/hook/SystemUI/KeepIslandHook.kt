@@ -168,6 +168,16 @@ object KeepIslandHook : BaseHook() {
         ensureTemporaryIsland = { context ->
             if (!posted) postKeepIsland(context, restore = false)
         },
+        // 本 fork：隐私访问结束，把临时叫出来的岛撤掉（与 cancelKeepIsland 同口径，但不触发
+        // restoreAttachedAfterKeepStops，避免「隐私还开着」时递归再渲染一次）。
+        releaseTemporaryIsland = { context ->
+            runCatching { IslandDispatcher.cancel(context, KEEP_ISLAND_NOTIF_ID) }
+            posted = false
+            autoHideTrackingEnabled = false
+            lastContentUpdateSignature = null
+            panels.clearContent()
+            cancelPeriodicDataUpdate()
+        },
     )
 
     private val handoff = KeepIslandHandoff(
@@ -423,16 +433,18 @@ object KeepIslandHook : BaseHook() {
     }
 
     private fun shouldPostKeepNotification(): Boolean =
-        ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true) &&
-                (profileBoolean(PREF_KEY, false) ||
-                        profileBoolean(PREF_KEY_SHOW_NOTIFICATION, false))
+        // 本 fork：隐私访问临时叫出来的岛不受「常驻岛总开关」限制。
+        privacy.isTemporaryIsland ||
+                (ConfigManager.getBoolean(KEEP_ISLAND_MASTER_KEY, true) &&
+                        (profileBoolean(PREF_KEY, false) ||
+                                profileBoolean(PREF_KEY_SHOW_NOTIFICATION, false)))
 
     private fun focusContentActive(): Boolean =
         profileBoolean(PREF_KEY_FOCUS_NOTIFICATION, false) ||
                 profileBoolean(PREF_KEY_SHOW_NOTIFICATION, false)
 
     private fun shouldEnableIsland(context: Context): Boolean {
-        if (!profileBoolean(PREF_KEY, false)) return false
+        if (!profileBoolean(PREF_KEY, false) && !privacy.isTemporaryIsland) return false
         val hideForRealNotification = ConfigManager.getBoolean(PREF_KEY_AUTO_HIDE, true) &&
                 (activeRealKeys.isNotEmpty() || restoreRunnable != null || handoff.inProgress)
         if (hideForRealNotification) return false

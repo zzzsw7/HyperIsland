@@ -34,6 +34,8 @@ internal class KeepIslandPrivacy(
     private val diag: (() -> String) -> Unit,
     /** 本 fork：常驻岛关着时，把岛临时发出来（由 KeepIslandHook 注入，幂等）。 */
     private val ensureTemporaryIsland: (Context) -> Unit = {},
+    /** 本 fork：撤掉那次临时叫出来的岛（清 posted / 缓存 / 数据更新定时器）。 */
+    private val releaseTemporaryIsland: (Context) -> Unit = {},
 ) {
     fun allowsKeepHide(key: String): Boolean = !privacyAvoidanceEnabled() || blocksIndependentPrivacyIsland(key)
 
@@ -70,6 +72,10 @@ internal class KeepIslandPrivacy(
 
     /** 这次访问是为它临时叫出来的岛（常驻岛关着时，本 fork 定制）。 */
     private var privacyTemporaryIsland = false
+
+    /** 供 KeepIslandHook 判断「当前是隐私临时岛，不是常驻岛」。 */
+    val isTemporaryIsland: Boolean
+        get() = privacyTemporaryIsland
 
     /** 上游行为：访问结束后岛再留 5 秒；[PrivacyIslandOptions.dismissDelayMs] 覆盖它。 */
     private var originalDismissRunnable: Runnable? = null
@@ -394,6 +400,13 @@ internal class KeepIslandPrivacy(
         val host = if (privacyOptions.mode == PrivacyIslandMode.INDEPENDENT && !privacyYielding) {
             PrivacyDotHost.INDEPENDENT_ISLAND
         } else PrivacyDotHost.KEEP_ISLAND
+        // 本 fork：「显示范围 = 关闭」= 全局关闭小圆点（独立岛 / 常驻岛两种模式都生效，
+        // 与下面的「显示范围」开关一致）。上游 741780e7 拆出 KeepIslandPrivacy 时把这条
+        // 守卫丢了 —— 关掉「显示范围」后小圆点照样画出来。
+        if (privacyOptions.dotScope == PrivacyDotScope.OFF) {
+            PrivacyDotOverlay.setColor(null)
+            return
+        }
         PrivacyDotOverlay.setColor(
             color = Color.parseColor(access.color),
             side = side,
@@ -406,6 +419,11 @@ internal class KeepIslandPrivacy(
 
     private fun cancelPrivacyTakeover(restore: Boolean, fadeDot: Boolean = false) {
         cancelPrivacyPhase()
+        // 本 fork：这次隐私访问的临时岛要一起撤掉，否则常驻岛关着时岛会一直挂着。
+        if (privacyTemporaryIsland) {
+            privacyTemporaryIsland = false
+            contextProvider()?.let(releaseTemporaryIsland)
+        }
         val wasExpanded = attachedPrivacyTakeover()?.expanded == true
         privacyTakeover = null
         PrivacyDotOverlay.setColor(null)
