@@ -78,8 +78,7 @@ internal class KeepIslandPrivacy(
         get() = privacyTemporaryIsland
 
     /** 上游行为：访问结束后岛再留 5 秒；[PrivacyIslandOptions.dismissDelayMs] 覆盖它。 */
-    private var originalDismissRunnable: Runnable? = null
-    private val originalHoldMs = 5_000L
+    private val ORIGINAL_HOLD_MS = 5_000L
     private var privacyOptions = PrivacyIslandOptions()
     private var privacyYielding = false
     private var observedPrivacyAccess = PrivacyAccessSnapshot()
@@ -142,6 +141,11 @@ internal class KeepIslandPrivacy(
                 privacyOptions.dismissDelayMs < 0
             if (original) {
                 scheduleOriginalDismiss()
+            } else if (privacyOptions.dismissDelayMs == 0) {
+                // 本 fork「访问结束后消失」：岛一直展开着，等访问真的结束再撤。
+                // 之前这里漏了这条，附着模式（enhanced 开、dismissDelayMs=0）下隐私结束
+                // 时只会走 syncPrivacyDot()，岛一直挂着不消失。
+                cancelPrivacyTakeover(restore = true)
             } else if (current?.expanded == true) {
                 // Leave a short access visible for the full takeover duration.
                 syncPrivacyDot()
@@ -277,32 +281,21 @@ internal class KeepIslandPrivacy(
     }
 
     /**
-     * 上游行为：访问结束后再留 5 秒；期间有新访问会被新的一轮取消。
+     * 上游行为：访问结束后再留 [ORIGINAL_HOLD_MS]；期间有新访问会被新的一轮取消。
      * 本 fork 的「显示时长」= 默认值时走这里（与上游一致）。
      */
     private fun scheduleOriginalDismiss() {
-        originalDismissRunnable?.let(mainHandler::removeCallbacks)
         val runnable = Runnable {
-            originalDismissRunnable = null
-            val current = privacyTakeover ?: return@Runnable
-            if (privacyAccess.categories.isNotEmpty()) return@Runnable
-            if (current.expanded) {
-                val ctx = contextProvider() ?: return@Runnable
-                renderPrivacyTakeover(ctx, expanded = false)
-                schedulePrivacyDotPhase()
-            } else {
-                cancelPrivacyTakeover(restore = true, fadeDot = true)
-            }
+            privacyPhaseRunnable = null
+            cancelPrivacyTakeover(restore = true)
         }
-        originalDismissRunnable = runnable
-        mainHandler.postDelayed(runnable, originalHoldMs)
+        privacyPhaseRunnable = runnable
+        mainHandler.postDelayed(runnable, ORIGINAL_HOLD_MS)
     }
 
     private fun cancelPrivacyPhase() {
         privacyPhaseRunnable?.let(mainHandler::removeCallbacks)
         privacyPhaseRunnable = null
-        originalDismissRunnable?.let(mainHandler::removeCallbacks)
-        originalDismissRunnable = null
     }
 
     private fun renderPrivacyTakeover(context: Context, expanded: Boolean, refreshContent: Boolean = true) {
